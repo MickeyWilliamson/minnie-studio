@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Minnie — Local Studio</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">M</div>
+        <div>
+          <h1 class="brand-title">Minnie</h1>
+          <p class="brand-subtitle">Local Studio · Loopback Only</p>
+        </div>
+      </div>
+
+      <nav class="tab-nav" role="tablist" aria-label="Minnie sections">
+        <button class="tab-btn is-active" role="tab" aria-selected="true" data-tab="chat">
+          Chat
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="memory">
+          Memory <span class="tab-badge" id="badge-proposed" hidden>0</span>
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="tasks">
+          Tasks <span class="tab-badge" id="badge-tasks" hidden>0</span>
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="obsidian">
+          Obsidian
+        </button>
+      </nav>
+
+      <div class="status-group">
+        <div class="status-pills" id="endpoint-pills" aria-live="polite">
+          <span class="pill pill-muted">Checking models…</span>
+        </div>
+        <button class="icon-btn" id="btn-refresh-health" type="button" title="Refresh Pi &amp; PC health">
+          ↻
+        </button>
+        <button class="icon-btn" id="btn-theme" type="button" title="Toggle light / dark theme">
+          ◐
+        </button>
+      </div>
+    </header>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+    <main class="workspace">
+      <!-- CHAT TAB -->
+      <section class="panel is-active" id="panel-chat" role="tabpanel">
+        <div class="chat-layout">
+          <aside class="sidebar">
+            <div class="sidebar-header">
+              <h2>Conversations</h2>
+              <button class="btn btn-primary btn-sm" id="btn-new-chat" type="button">+ New</button>
+            </div>
+            <div class="conversation-list" id="conversation-list">
+              <p class="empty-hint">Loading saved chats…</p>
+            </div>
+          </aside>
+
+          <div class="chat-main">
+            <div class="chat-header">
+              <div>
+                <h2 id="chat-title">New conversation</h2>
+                <span class="meta-text" id="chat-id-label">Not saved yet — send a message to start</span>
+              </div>
+              <span class="pill pill-muted" id="overall-pill">Checking…</span>
+            </div>
+
+            <div class="chat-messages" id="chat-messages" aria-live="polite">
+              <div class="welcome-card">
+                <h3>Ready when you are</h3>
+                <p>
+                  Choose <strong>Pi</strong> for always-available local chat, <strong>PC</strong> when your Windows LM Studio link is up, or relay messages between both models. Every turn is saved locally in SQLite.
+                </p>
+              </div>
+            </div>
+
+            <form class="composer" id="chat-form">
+              <div class="composer-controls">
+                <label class="field-inline">
+                  <span>Route</span>
+                  <select id="chat-mode" aria-label="Message route">
+                    <option value="pi">Send to Pi (Ollama)</option>
+                    <option value="pc">Send to PC (LM Studio)</option>
+                    <option value="relay_pi_pc">Relay: Pi → PC</option>
+                    <option value="roundtrip_pi_pc">Round-trip: Pi → PC → Pi</option>
+                    <option value="relay_pc_pi">Relay: PC → Pi</option>
+                  </select>
+                </label>
+                <span class="meta-text" id="chat-status-note">Direct PC requests never silently reroute to Pi.</span>
+              </div>
+              <div class="composer-input-row">
+                <textarea
+                  id="chat-input"
+                  rows="2"
+                  placeholder="Ask Minnie anything… (Enter to send, Shift+Enter for new line)"
+                  required
+                ></textarea>
+                <button class="btn btn-primary" id="btn-send" type="submit">Send</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- MEMORY TAB -->
+      <section class="panel" id="panel-memory" role="tabpanel" hidden>
+        <div class="section-grid">
+          <div class="card">
+            <h2>Add Memory</h2>
+            <p class="meta-text">
+              Approved memories are automatically shared with Minnie when relevant. Proposed memories wait for your approval.
+            </p>
+            <form id="memory-form" class="stack-form">
+              <label class="field">
+                <span>Memory text</span>
+                <textarea id="mem-content" rows="3" placeholder="e.g., My Obsidian vault syncs to my phone via Syncthing." required></textarea>
+              </label>
+              <div class="field-row">
+                <label class="field">
+                  <span>Category</span>
+                  <select id="mem-category">
+                    <option value="fact">Fact</option>
+                    <option value="project">Project</option>
+                    <option value="idea">Idea</option>
+                    <option value="preference">Preference</option>
+                    <option value="reminder">Reminder</option>
+                    <option value="note">Note</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Tags (comma-separated)</span>
+                  <input id="mem-tags" type="text" placeholder="obsidian, workflow" />
+                </label>
+              </div>
+              <div class="button-row">
+                <button class="btn btn-primary" type="submit" data-status="approved">Save Approved</button>
+                <button class="btn btn-secondary" type="button" id="btn-mem-propose">Save as Proposed</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="card card-grow">
+            <div class="card-header-row">
+              <h2>Saved Memories</h2>
+              <div class="filter-bar">
+                <select id="mem-filter-status" aria-label="Filter memories by status">
+                  <option value="approved">Approved</option>
+                  <option value="proposed">Proposed</option>
+                  <option value="archived">Archived</option>
+                  <option value="all">All</option>
+                </select>
+                <input id="mem-search" type="search" placeholder="Search memories…" aria-label="Search memories" />
+              </div>
+            </div>
+            <div class="item-list" id="memory-list">
+              <p class="empty-hint">Loading memories…</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TASKS TAB -->
+      <section class="panel" id="panel-tasks" role="tabpanel" hidden>
+        <div class="section-grid">
+          <div class="card">
+            <h2>Queue a Task</h2>
+            <p class="meta-text">
+              Choose <strong>Auto</strong> (PC if online, else Pi), <strong>Pi</strong> (runs anytime), or <strong>PC</strong> (waits as <code>waiting_for_pc</code> until PC returns).
+            </p>
+            <form id="task-form" class="stack-form">
+              <label class="field">
+                <span>Title</span>
+                <input id="task-title" type="text" placeholder="e.g., Daily project focus summary" required />
+              </label>
+              <label class="field">
+                <span>Prompt</span>
+                <textarea id="task-prompt" rows="3" placeholder="What should Minnie work on?" required></textarea>
+              </label>
+              <div class="field-row">
+                <label class="field">
+                  <span>Routing</span>
+                  <select id="task-routing">
+                    <option value="auto">Auto (PC if online, else Pi)</option>
+                    <option value="pi">Pi only</option>
+                    <option value="pc">PC only (wait if offline)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Priority</span>
+                  <input id="task-priority" type="number" value="0" min="-10" max="100" />
+                </label>
+              </div>
+              <label class="field">
+                <span>Optional Obsidian note in <code>Minnie/</code></span>
+                <input id="task-note" type="text" placeholder="e.g., daily-summaries.md (optional)" />
+              </label>
+              <button class="btn btn-primary" type="submit">Add to Queue</button>
+            </form>
+          </div>
+
+          <div class="card card-grow">
+            <div class="card-header-row">
+              <h2>Task Queue</h2>
+              <div class="filter-bar">
+                <select id="task-filter-status" aria-label="Filter tasks by status">
+                  <option value="all">All</option>
+                  <option value="pending">Pending</option>
+                  <option value="waiting_for_pc">Waiting for PC</option>
+                  <option value="done">Done</option>
+                  <option value="failed">Failed</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+                <button class="btn btn-primary btn-sm" id="btn-run-next" type="button">▶ Run Next Task</button>
+              </div>
+            </div>
+            <div class="item-list" id="task-list">
+              <p class="empty-hint">Loading tasks…</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- OBSIDIAN TAB -->
+      <section class="panel" id="panel-obsidian" role="tabpanel" hidden>
+        <div class="card obsidian-banner" id="obsidian-status-banner">
+          Checking Obsidian vault configuration…
+        </div>
+
+        <div class="obsidian-grid">
+          <div class="card card-grow">
+            <div class="card-header-row">
+              <h2>Vault Browser <span class="pill pill-muted">Read-Only Vault</span></h2>
+              <form id="obsidian-search-form" class="filter-bar">
+                <input id="obsidian-search-input" type="search" placeholder="Search notes across vault…" />
+                <button class="btn btn-secondary btn-sm" type="submit">Search</button>
+              </form>
+            </div>
+            <div class="obsidian-split">
+              <div class="item-list" id="obsidian-note-list">
+                <p class="empty-hint">Configure <code>obsidian.vault_path</code> in <code>config.json</code> to browse notes.</p>
+              </div>
+              <div class="note-viewer" id="obsidian-viewer">
+                <div class="note-viewer-header">
+                  <strong id="viewer-path">Select a note to read</strong>
+                  <span class="pill pill-muted" id="viewer-perm" hidden>Read-Only</span>
+                </div>
+                <pre class="note-content" id="viewer-content"></pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Write to <code>Minnie/</code></h2>
+            <p class="meta-text">
+              Safety rule: Minnie can only create or append Markdown files inside your dedicated <code>Minnie/</code> folder, never overwriting personal notes.
+            </p>
+            <form id="obsidian-write-form" class="stack-form">
+              <label class="field">
+                <span>Filename inside <code>Minnie/</code></span>
+                <input id="obs-filename" type="text" placeholder="e.g., inbox.md" required />
+              </label>
+              <label class="field">
+                <span>Markdown content</span>
+                <textarea id="obs-content" rows="6" placeholder="# Note&#10;Write something to sync to your phone…" required></textarea>
+              </label>
+              <label class="checkbox-row">
+                <input id="obs-append" type="checkbox" checked />
+                <span>Append if file already exists</span>
+              </label>
+              <button class="btn btn-primary" id="btn-obs-write" type="submit">Save to Minnie/</button>
+            </form>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
