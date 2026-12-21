@@ -3,22 +3,34 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Minnie — Local Studio</title>
+  <title>Minnie — Primal Memphis Studio</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
   <div class="app-shell">
+    <div class="memphis-bar" aria-hidden="true">
+      <span class="mb-red"></span>
+      <span class="mb-yellow"></span>
+      <span class="mb-blue"></span>
+      <span class="mb-green"></span>
+      <span class="mb-orange"></span>
+      <span class="mb-purple"></span>
+    </div>
+
     <header class="topbar">
       <div class="brand-group">
         <div class="brand-mark" aria-hidden="true">M</div>
         <div>
-          <h1 class="brand-title">Minnie</h1>
-          <p class="brand-subtitle">Local Studio · Loopback Only</p>
+          <h1 class="brand-title">MINNIE STUDIO</h1>
+          <p class="brand-subtitle">Local AI Hub · Pi + Optional PC</p>
         </div>
       </div>
 
       <nav class="tab-nav" role="tablist" aria-label="Minnie sections">
-        <button class="tab-btn is-active" role="tab" aria-selected="true" data-tab="chat">
+        <button class="tab-btn is-active" role="tab" aria-selected="true" data-tab="nodes">
+          Nodes
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="chat">
           Chat
         </button>
         <button class="tab-btn" role="tab" aria-selected="false" data-tab="memory">
@@ -34,12 +46,12 @@
 
       <div class="status-group">
         <div class="status-pills" id="endpoint-pills" aria-live="polite">
-          <span class="pill pill-muted">Checking models…</span>
+          <span class="pill pill-muted">Checking…</span>
         </div>
         <button class="icon-btn" id="btn-refresh-health" type="button" title="Refresh Pi &amp; PC health">
           ↻
         </button>
-        <button class="icon-btn" id="btn-theme" type="button" title="Toggle light / dark theme">
+        <button class="icon-btn" id="btn-theme" type="button" title="Toggle Bright Memphis / Obsidian Dark">
           ◐
         </button>
       </div>
@@ -48,8 +60,50 @@
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
     <main class="workspace">
+      <!-- NODES TAB (Interactive Studio Map) -->
+      <section class="panel is-active" id="panel-nodes" role="tabpanel">
+        <div class="nodes-layout">
+          <div class="card node-stage-card">
+            <div class="card-header-row">
+              <div class="node-header-left">
+                <h2>Live System Node Map</h2>
+                <span class="pill pill-muted" id="nodes-overall-pill">Checking…</span>
+              </div>
+              <div class="button-row">
+                <button class="btn btn-secondary btn-sm" id="btn-nodes-refresh" type="button">↻ Probe All</button>
+                <button class="btn btn-secondary btn-sm" id="btn-nodes-reset" type="button">Reset Layout</button>
+              </div>
+            </div>
+
+            <div class="node-canvas-wrap" id="node-canvas-wrap">
+              <svg class="node-edges-svg" id="node-edges-svg" aria-hidden="true"></svg>
+              <div class="node-layer" id="node-layer"></div>
+            </div>
+
+            <div class="node-legend">
+              <span class="legend-item"><span class="legend-dot bg-green"></span>Pi Ollama</span>
+              <span class="legend-item"><span class="legend-dot bg-blue"></span>PC LM Studio</span>
+              <span class="legend-item"><span class="legend-dot bg-yellow"></span>Memory</span>
+              <span class="legend-item"><span class="legend-dot bg-orange"></span>Tasks</span>
+              <span class="legend-item"><span class="legend-dot bg-purple"></span>Obsidian</span>
+              <span class="meta-text">Tip: Click any node to inspect, or drag nodes to rearrange.</span>
+            </div>
+          </div>
+
+          <aside class="card node-inspector" id="node-inspector">
+            <div class="inspector-head">
+              <span class="pill pill-blue" id="insp-badge">HUB</span>
+              <h2 id="insp-title">Minnie Router</h2>
+            </div>
+            <p class="meta-text" id="insp-subtitle">Click any node on the map to inspect its live state and jump straight to actions.</p>
+            <div class="inspector-stats" id="insp-stats"></div>
+            <div class="inspector-actions" id="insp-actions"></div>
+          </aside>
+        </div>
+      </section>
+
       <!-- CHAT TAB -->
-      <section class="panel is-active" id="panel-chat" role="tabpanel">
+      <section class="panel" id="panel-chat" role="tabpanel" hidden>
         <div class="chat-layout">
           <aside class="sidebar">
             <div class="sidebar-header">
@@ -139,7 +193,7 @@
               </div>
               <div class="button-row">
                 <button class="btn btn-primary" type="submit" data-status="approved">Save Approved</button>
-                <button class="btn btn-secondary" type="button" id="btn-mem-propose">Save as Proposed</button>
+                <button class="btn btn-yellow" type="button" id="btn-mem-propose">Save as Proposed</button>
               </div>
             </form>
           </div>
@@ -199,7 +253,7 @@
                 <span>Optional Obsidian note in <code>Minnie/</code></span>
                 <input id="task-note" type="text" placeholder="e.g., daily-summaries.md (optional)" />
               </label>
-              <button class="btn btn-primary" type="submit">Add to Queue</button>
+              <button class="btn btn-orange" type="submit">Add to Queue</button>
             </form>
           </div>
 
@@ -234,7 +288,7 @@
         <div class="obsidian-grid">
           <div class="card card-grow">
             <div class="card-header-row">
-              <h2>Vault Browser <span class="pill pill-muted">Read-Only Vault</span></h2>
+              <h2>Vault Browser <span class="pill pill-purple">Read-Only Vault</span></h2>
               <form id="obsidian-search-form" class="filter-bar">
                 <input id="obsidian-search-input" type="search" placeholder="Search notes across vault…" />
                 <button class="btn btn-secondary btn-sm" type="submit">Search</button>
@@ -272,7 +326,7 @@
                 <input id="obs-append" type="checkbox" checked />
                 <span>Append if file already exists</span>
               </label>
-              <button class="btn btn-primary" id="btn-obs-write" type="submit">Save to Minnie/</button>
+              <button class="btn btn-purple" id="btn-obs-write" type="submit">Save to Minnie/</button>
             </form>
           </div>
         </div>

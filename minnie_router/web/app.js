@@ -1,14 +1,28 @@
-/* Minnie Local Studio — zero-dependency loopback UI */
+/* Minnie Primal Memphis Studio — zero-dependency loopback UI */
 (() => {
   "use strict";
 
+  const DEFAULT_NODE_POS = {
+    pi: { x: 0.16, y: 0.18 },
+    pc: { x: 0.84, y: 0.18 },
+    hub: { x: 0.50, y: 0.46 },
+    memory: { x: 0.18, y: 0.80 },
+    tasks: { x: 0.50, y: 0.84 },
+    obsidian: { x: 0.82, y: 0.80 },
+  };
+
   const state = {
-    activeTab: "chat",
+    activeTab: "nodes",
     activeConvId: null,
     conversations: [],
     health: null,
     sending: false,
+    obsidianStatus: null,
     obsidianEnabled: false,
+    memCounts: { approved: 0, proposed: 0 },
+    taskCounts: { pending: 0, waiting: 0, done: 0, total: 0 },
+    selectedNode: "hub",
+    nodePos: JSON.parse(JSON.stringify(DEFAULT_NODE_POS)),
   };
 
   const $ = (id) => document.getElementById(id);
@@ -54,18 +68,150 @@
     });
   }
 
-  /* ---------- THEME ---------- */
+  /* ---------- SAFE DOM MARKDOWN RENDERER (ZERO innerHTML) ---------- */
+  function appendInlineMarkdown(parent, text) {
+    const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g;
+    let last = 0;
+    let match;
+    while ((match = tokenRe.exec(text)) !== null) {
+      if (match.index > last) {
+        parent.appendChild(document.createTextNode(text.slice(last, match.index)));
+      }
+      const tok = match[0];
+      if (tok.startsWith("`")) {
+        parent.appendChild(el("code", null, tok.slice(1, -1)));
+      } else if (tok.startsWith("**")) {
+        parent.appendChild(el("strong", null, tok.slice(2, -2)));
+      } else if (tok.startsWith("*")) {
+        parent.appendChild(el("em", null, tok.slice(1, -1)));
+      }
+      last = tokenRe.lastIndex;
+    }
+    if (last < text.length) {
+      parent.appendChild(document.createTextNode(text.slice(last)));
+    }
+  }
+
+  function renderMarkdownInto(container, rawText) {
+    container.replaceChildren();
+    const text = String(rawText || "").replace(/\r\n/g, "\n");
+    if (!text.trim()) return;
+
+    const lines = text.split("\n");
+    let i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i];
+
+      // Fenced code block
+      if (line.trim().startsWith("```")) {
+        const lang = line.trim().slice(3).trim() || "code";
+        const codeLines = [];
+        i += 1;
+        while (i < lines.length && !lines[i].trim().startsWith("```")) {
+          codeLines.push(lines[i]);
+          i += 1;
+        }
+        i += 1; // skip closing fence
+        const codeStr = codeLines.join("\n");
+        const wrap = el("div", "md-code-wrap");
+        const bar = el("div", "md-code-bar");
+        bar.appendChild(el("span", null, lang.toUpperCase()));
+        const copyBtn = el("button", "md-copy-btn", "Copy");
+        copyBtn.type = "button";
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(codeStr);
+            copyBtn.textContent = "Copied!";
+            setTimeout(() => (copyBtn.textContent = "Copy"), 1500);
+          } catch {
+            showToast("Could not access clipboard");
+          }
+        });
+        bar.appendChild(copyBtn);
+        wrap.appendChild(bar);
+        wrap.appendChild(el("pre", "md-pre", codeStr));
+        container.appendChild(wrap);
+        continue;
+      }
+
+      // Blank line
+      if (!line.trim()) {
+        i += 1;
+        continue;
+      }
+
+      // Heading
+      const hMatch = line.match(/^(#{1,3})\s+(.+)$/);
+      if (hMatch) {
+        const level = Math.min(4, hMatch[1].length + 2);
+        const h = el(`h${level}`, "md-h");
+        appendInlineMarkdown(h, hMatch[2].trim());
+        container.appendChild(h);
+        i += 1;
+        continue;
+      }
+
+      // Unordered list
+      if (/^\s*[-*]\s+/.test(line)) {
+        const ul = el("ul", "md-list");
+        while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+          const li = el("li");
+          appendInlineMarkdown(li, lines[i].replace(/^\s*[-*]\s+/, ""));
+          ul.appendChild(li);
+          i += 1;
+        }
+        container.appendChild(ul);
+        continue;
+      }
+
+      // Ordered list
+      if (/^\s*\d+\.\s+/.test(line)) {
+        const ol = el("ol", "md-list");
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          const li = el("li");
+          appendInlineMarkdown(li, lines[i].replace(/^\s*\d+\.\s+/, ""));
+          ol.appendChild(li);
+          i += 1;
+        }
+        container.appendChild(ol);
+        continue;
+      }
+
+      // Paragraph
+      const pLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        !lines[i].trim().startsWith("```") &&
+        !/^(#{1,3})\s+/.test(lines[i]) &&
+        !/^\s*[-*]\s+/.test(lines[i]) &&
+        !/^\s*\d+\.\s+/.test(lines[i])
+      ) {
+        pLines.push(lines[i]);
+        i += 1;
+      }
+      const p = el("p", "md-p");
+      pLines.forEach((pl, idx) => {
+        if (idx > 0) p.appendChild(document.createElement("br"));
+        appendInlineMarkdown(p, pl);
+      });
+      container.appendChild(p);
+    }
+  }
+
+  /* ---------- THEME (BRIGHT MEMPHIS DEFAULT) ---------- */
   function initTheme() {
     const saved = localStorage.getItem("minnie-theme");
-    if (saved === "light" || saved === "dark") {
+    if (saved === "dark" || saved === "light") {
       document.documentElement.dataset.theme = saved;
     }
     $("btn-theme").addEventListener("click", () => {
-      const current = document.documentElement.dataset.theme;
-      const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-      const next = current ? (current === "dark" ? "light" : "dark") : prefersDark ? "light" : "dark";
+      const current = document.documentElement.dataset.theme || "light";
+      const next = current === "dark" ? "light" : "dark";
       document.documentElement.dataset.theme = next;
       localStorage.setItem("minnie-theme", next);
+      showToast(next === "dark" ? "Obsidian Deep dark theme" : "Primal Memphis bright theme");
     });
   }
 
@@ -82,15 +228,351 @@
       panel.classList.toggle("is-active", active);
       panel.hidden = !active;
     });
+    if (tabName === "nodes") {
+      refreshAllOverview(true);
+    }
     if (tabName === "memory") loadMemories();
     if (tabName === "tasks") loadTasks();
     if (tabName === "obsidian") loadObsidian();
   }
 
-  /* ---------- HEALTH ---------- */
+  /* ---------- LIVE STUDIO NODE MAP ---------- */
+  function getNodeSpecs() {
+    const eps = (state.health && state.health.endpoints) || {};
+    const pi = eps.pi || {};
+    const pc = eps.pc || {};
+    const obs = state.obsidianStatus || {};
+
+    return [
+      {
+        id: "hub",
+        tag: "ROUTER HUB",
+        accent: "accent-hub",
+        pillClass: "pill-blue",
+        title: "Minnie Studio",
+        sub: `${state.conversations.length} saved chats · SQLite`,
+        online: Boolean(state.health && state.health.ready),
+        edgeColor: "#05070E",
+        stats: [
+          ["Overall Status", (state.health && state.health.status) || "checking"],
+          ["Saved Conversations", String(state.conversations.length)],
+          ["Storage", "SQLite (WAL mode)"],
+        ],
+        actions: [
+          {
+            label: "Open Chat",
+            cls: "btn btn-primary",
+            fn: () => switchTab("chat"),
+          },
+          {
+            label: "Quick Relay: Pi → PC",
+            cls: "btn btn-yellow",
+            fn: () => {
+              $("chat-mode").value = "relay_pi_pc";
+              switchTab("chat");
+              $("chat-input").focus();
+            },
+          },
+          {
+            label: "↻ Probe All Endpoints",
+            cls: "btn btn-secondary",
+            fn: () => refreshAllOverview(false),
+          },
+        ],
+      },
+      {
+        id: "pi",
+        tag: pi.ok ? "PI · ONLINE" : "PI · OFFLINE",
+        accent: pi.ok ? "accent-green" : "accent-red",
+        pillClass: pi.ok ? "pill-ok" : "pill-danger",
+        title: "Pi Ollama",
+        sub: pi.ok ? `${pi.resolved_model || pi.configured_model} · ${pi.latency_ms}ms` : "Required local model",
+        online: Boolean(pi.ok),
+        edgeColor: pi.ok ? "#22E57A" : "#FF3347",
+        stats: [
+          ["State", pi.ok ? "Online (Always-on)" : "Offline"],
+          ["Model", pi.resolved_model || pi.configured_model || "—"],
+          ["Latency", pi.ok ? `${pi.latency_ms} ms` : "—"],
+          ["Endpoint", pi.base_url || "http://127.0.0.1:11434"],
+        ],
+        actions: [
+          {
+            label: "Chat with Pi",
+            cls: "btn btn-green",
+            fn: () => {
+              $("chat-mode").value = "pi";
+              switchTab("chat");
+              $("chat-input").focus();
+            },
+          },
+          {
+            label: "↻ Check Pi Health",
+            cls: "btn btn-secondary",
+            fn: () => refreshAllOverview(false),
+          },
+        ],
+      },
+      {
+        id: "pc",
+        tag: pc.ok ? "PC · ONLINE" : "PC · OPTIONAL",
+        accent: pc.ok ? "accent-blue" : "accent-yellow",
+        pillClass: pc.ok ? "pill-blue" : "pill-warn",
+        title: "PC LM Studio",
+        sub: pc.ok ? `${pc.resolved_model || pc.configured_model} · ${pc.latency_ms}ms` : "Optional · Offline",
+        online: Boolean(pc.ok),
+        edgeColor: pc.ok ? "#1A8CFF" : "#FFD91A",
+        stats: [
+          ["State", pc.ok ? (pc.recovered ? "Online (Recovered)" : "Online") : "Offline (Optional)"],
+          ["Model", pc.resolved_model || pc.configured_model || "auto"],
+          ["Latency", pc.ok ? `${pc.latency_ms} ms` : "—"],
+          ["Policy", "Direct calls never silently reroute"],
+        ],
+        actions: [
+          {
+            label: "Chat with PC",
+            cls: "btn btn-primary",
+            fn: () => {
+              $("chat-mode").value = "pc";
+              switchTab("chat");
+              $("chat-input").focus();
+            },
+          },
+          {
+            label: "↻ Check PC Connection",
+            cls: "btn btn-secondary",
+            fn: () => refreshAllOverview(false),
+          },
+        ],
+      },
+      {
+        id: "memory",
+        tag: "MEMORY",
+        accent: "accent-yellow",
+        pillClass: "pill-warn",
+        title: "Hybrid Memory",
+        sub: `${state.memCounts.approved} approved · ${state.memCounts.proposed} proposed`,
+        online: true,
+        edgeColor: "#FFD91A",
+        stats: [
+          ["Approved Memories", String(state.memCounts.approved)],
+          ["Proposed (Waiting)", String(state.memCounts.proposed)],
+          ["Prompt Injection", "Approved only"],
+        ],
+        actions: [
+          {
+            label: "Open Memory Manager",
+            cls: "btn btn-yellow",
+            fn: () => switchTab("memory"),
+          },
+          {
+            label: `Review Proposed (${state.memCounts.proposed})`,
+            cls: "btn btn-secondary",
+            fn: () => {
+              $("mem-filter-status").value = "proposed";
+              switchTab("memory");
+            },
+          },
+        ],
+      },
+      {
+        id: "tasks",
+        tag: "TASK QUEUE",
+        accent: "accent-orange",
+        pillClass: "pill-orange",
+        title: "Task Queue",
+        sub: `${state.taskCounts.pending} pending · ${state.taskCounts.waiting} wait-PC`,
+        online: true,
+        edgeColor: "#FF8A00",
+        stats: [
+          ["Pending", String(state.taskCounts.pending)],
+          ["Waiting for PC", String(state.taskCounts.waiting)],
+          ["Completed", String(state.taskCounts.done)],
+        ],
+        actions: [
+          {
+            label: "▶ Run Next Eligible Task",
+            cls: "btn btn-orange",
+            fn: async () => {
+              await handleRunNextTask();
+              await refreshAllOverview(true);
+            },
+          },
+          {
+            label: "Open Task Queue",
+            cls: "btn btn-secondary",
+            fn: () => switchTab("tasks"),
+          },
+        ],
+      },
+      {
+        id: "obsidian",
+        tag: obs.enabled && obs.exists ? "VAULT · LIVE" : "VAULT · OFF",
+        accent: "accent-purple",
+        pillClass: obs.enabled && obs.exists ? "pill-purple" : "pill-muted",
+        title: "Obsidian Vault",
+        sub:
+          obs.enabled && obs.exists
+            ? `${obs.note_count} notes · ${obs.minnie_note_count} in ${obs.minnie_subdir}/`
+            : "Not configured",
+        online: Boolean(obs.enabled && obs.exists),
+        edgeColor: "#C83DFF",
+        stats: [
+          ["Status", obs.enabled && obs.exists ? "Connected" : "Disabled / Missing"],
+          ["Vault Notes (Read-Only)", String(obs.note_count || 0)],
+          ["Minnie/ Notes (Writable)", String(obs.minnie_note_count || 0)],
+        ],
+        actions: [
+          {
+            label: "Open Obsidian Browser",
+            cls: "btn btn-purple",
+            fn: () => switchTab("obsidian"),
+          },
+        ],
+      },
+    ];
+  }
+
+  function renderNodeInspector(specs) {
+    const spec = specs.find((s) => s.id === state.selectedNode) || specs[0];
+    const badge = $("insp-badge");
+    badge.className = `pill ${spec.pillClass}`;
+    badge.textContent = spec.tag;
+    $("insp-title").textContent = spec.title;
+    $("insp-subtitle").textContent = spec.sub;
+
+    const statsBox = $("insp-stats");
+    statsBox.replaceChildren();
+    for (const [k, v] of spec.stats) {
+      const row = el("div", "stat-row");
+      row.appendChild(el("span", "meta-text", k));
+      row.appendChild(el("strong", null, v));
+      statsBox.appendChild(row);
+    }
+
+    const actBox = $("insp-actions");
+    actBox.replaceChildren();
+    for (const act of spec.actions) {
+      const btn = el("button", act.cls, act.label);
+      btn.type = "button";
+      btn.addEventListener("click", act.fn);
+      actBox.appendChild(btn);
+    }
+  }
+
+  function drawNodeEdges(specs) {
+    const wrap = $("node-canvas-wrap");
+    const svg = $("node-edges-svg");
+    if (!wrap || !svg) return;
+    const rect = wrap.getBoundingClientRect();
+    const w = Math.max(rect.width, 320);
+    const h = Math.max(rect.height, 360);
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    svg.replaceChildren();
+
+    const hubPos = state.nodePos.hub;
+    const hx = hubPos.x * w;
+    const hy = hubPos.y * h;
+
+    for (const spec of specs) {
+      if (spec.id === "hub") continue;
+      const p = state.nodePos[spec.id];
+      const tx = p.x * w;
+      const ty = p.y * h;
+      const mx = (hx + tx) / 2;
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", `M ${hx} ${hy} C ${mx} ${hy}, ${mx} ${ty}, ${tx} ${ty}`);
+      path.setAttribute(
+        "class",
+        `edge-line ${spec.online ? "edge-active" : "edge-offline"}`
+      );
+      path.setAttribute("stroke", spec.edgeColor);
+      svg.appendChild(path);
+    }
+  }
+
+  function renderNodeMap() {
+    const wrap = $("node-canvas-wrap");
+    const layer = $("node-layer");
+    if (!wrap || !layer) return;
+
+    const specs = getNodeSpecs();
+    const rect = wrap.getBoundingClientRect();
+    const w = Math.max(rect.width, 320);
+    const h = Math.max(rect.height, 360);
+
+    layer.replaceChildren();
+    for (const spec of specs) {
+      const pos = state.nodePos[spec.id];
+      const card = el(
+        "div",
+        `studio-node${state.selectedNode === spec.id ? " is-selected" : ""}`
+      );
+      card.dataset.nodeId = spec.id;
+      const leftPx = Math.max(10, Math.min(w - 206, pos.x * w - 98));
+      const topPx = Math.max(10, Math.min(h - 92, pos.y * h - 42));
+      card.style.left = `${leftPx}px`;
+      card.style.top = `${topPx}px`;
+
+      const top = el("div", `node-top ${spec.accent}`);
+      top.appendChild(el("span", null, spec.tag));
+      top.appendChild(el("span", "dot"));
+      card.appendChild(top);
+
+      const body = el("div", "node-body");
+      body.appendChild(el("div", "node-title", spec.title));
+      body.appendChild(el("div", "node-sub", spec.sub));
+      card.appendChild(body);
+
+      // Drag & click handling
+      card.addEventListener("pointerdown", (ev) => {
+        state.selectedNode = spec.id;
+        renderNodeInspector(specs);
+        document.querySelectorAll(".studio-node").forEach((n) => {
+          n.classList.toggle("is-selected", n.dataset.nodeId === spec.id);
+        });
+
+        const startX = ev.clientX;
+        const startY = ev.clientY;
+        const origLeft = parseFloat(card.style.left);
+        const origTop = parseFloat(card.style.top);
+        card.setPointerCapture(ev.pointerId);
+
+        const onMove = (mEv) => {
+          const r = wrap.getBoundingClientRect();
+          const nl = Math.max(8, Math.min(r.width - 204, origLeft + (mEv.clientX - startX)));
+          const nt = Math.max(8, Math.min(r.height - 90, origTop + (mEv.clientY - startY)));
+          card.style.left = `${nl}px`;
+          card.style.top = `${nt}px`;
+          state.nodePos[spec.id] = {
+            x: (nl + 98) / Math.max(r.width, 1),
+            y: (nt + 42) / Math.max(r.height, 1),
+          };
+          drawNodeEdges(specs);
+        };
+
+        const onUp = () => {
+          card.removeEventListener("pointermove", onMove);
+          card.removeEventListener("pointerup", onUp);
+          card.removeEventListener("pointercancel", onUp);
+        };
+
+        card.addEventListener("pointermove", onMove);
+        card.addEventListener("pointerup", onUp);
+        card.addEventListener("pointercancel", onUp);
+      });
+
+      layer.appendChild(card);
+    }
+
+    drawNodeEdges(specs);
+    renderNodeInspector(specs);
+  }
+
+  /* ---------- HEALTH & OVERVIEW ---------- */
   async function refreshHealth(quiet = false) {
     const pills = $("endpoint-pills");
     const overall = $("overall-pill");
+    const nodesOverall = $("nodes-overall-pill");
     try {
       const { data } = await api("/health");
       state.health = data;
@@ -98,7 +580,9 @@
       const endpoints = data.endpoints || {};
       for (const [name, info] of Object.entries(endpoints)) {
         const cls = info.ok
-          ? "pill pill-ok"
+          ? name === "pc"
+            ? "pill pill-blue"
+            : "pill pill-ok"
           : info.optional
             ? "pill pill-warn"
             : "pill pill-danger";
@@ -109,7 +593,7 @@
             ? "recovered"
             : `${info.latency_ms}ms`
           : info.optional
-            ? "offline (optional)"
+            ? "offline (opt)"
             : "offline";
         pill.appendChild(document.createTextNode(`${name.toUpperCase()}: ${statusWord}`));
         pill.title = info.ok
@@ -118,21 +602,55 @@
         pills.appendChild(pill);
       }
 
-      if (data.status === "ok") {
-        overall.className = "pill pill-ok";
-        overall.textContent = "All models ready";
-      } else if (data.status === "degraded") {
-        overall.className = "pill pill-warn";
-        overall.textContent = "Pi ready · PC offline";
-      } else {
-        overall.className = "pill pill-danger";
-        overall.textContent = "Required model offline";
-      }
+      const setOverall = (node) => {
+        if (!node) return;
+        if (data.status === "ok") {
+          node.className = "pill pill-ok";
+          node.textContent = "All models ready";
+        } else if (data.status === "degraded") {
+          node.className = "pill pill-warn";
+          node.textContent = "Pi ready · PC offline";
+        } else {
+          node.className = "pill pill-danger";
+          node.textContent = "Required model offline";
+        }
+      };
+      setOverall(overall);
+      setOverall(nodesOverall);
+
       if (!quiet) showToast("Health status refreshed");
-    } catch (err) {
+    } catch {
       pills.replaceChildren(el("span", "pill pill-danger", "Router unreachable"));
       overall.className = "pill pill-danger";
       overall.textContent = "Disconnected";
+      if (nodesOverall) {
+        nodesOverall.className = "pill pill-danger";
+        nodesOverall.textContent = "Disconnected";
+      }
+    }
+  }
+
+  async function refreshAllOverview(quiet = true) {
+    await Promise.all([
+      refreshHealth(quiet),
+      loadConversations(),
+      updateBadgesAndCounts(),
+      fetchObsidianStatusOnly(),
+    ]);
+    if (state.activeTab === "nodes") {
+      renderNodeMap();
+    }
+  }
+
+  async function fetchObsidianStatusOnly() {
+    try {
+      const { ok, data } = await api("/obsidian/status");
+      if (ok) {
+        state.obsidianStatus = data;
+        state.obsidianEnabled = Boolean(data.enabled && data.exists);
+      }
+    } catch {
+      // ignore
     }
   }
 
@@ -213,14 +731,14 @@
       const senderLabel = msg.sender === "user" ? "You" : (msg.sender || "?").toUpperCase();
       const targetLabel = msg.target ? ` → ${msg.target.toUpperCase()}` : "";
       const pillCls =
-        msg.sender === "pc" ? "pill pill-pc" : msg.sender === "pi" ? "pill pill-ok" : "pill pill-muted";
+        msg.sender === "pc" ? "pill pill-blue" : msg.sender === "pi" ? "pill pill-ok" : "pill pill-muted";
       badges.appendChild(el("span", pillCls, `${senderLabel}${targetLabel}`));
       if (msg.model) badges.appendChild(el("span", null, msg.model));
       if (msg.latency_ms !== null && msg.latency_ms !== undefined) {
         badges.appendChild(el("span", null, `${msg.latency_ms} ms`));
       }
       if (msg.relay_from) {
-        badges.appendChild(el("span", "pill pill-muted", `relay from ${msg.relay_from}`));
+        badges.appendChild(el("span", "pill pill-warn", `relay from ${msg.relay_from}`));
       }
       head.appendChild(badges);
       head.appendChild(el("span", null, formatTime(msg.timestamp)));
@@ -235,7 +753,7 @@
         }
         if (msg.sender === "pc") {
           const actions = el("div", "msg-actions");
-          const switchBtn = el("button", "btn btn-secondary btn-sm", "Switch route to Pi");
+          const switchBtn = el("button", "btn btn-green btn-sm", "Switch route to Pi");
           switchBtn.type = "button";
           switchBtn.addEventListener("click", () => {
             $("chat-mode").value = "pi";
@@ -245,10 +763,17 @@
           card.appendChild(actions);
         }
       } else {
-        card.appendChild(el("div", "msg-body", msg.content || ""));
+        const body = el("div", "msg-body");
+        if (isUser) {
+          body.style.whiteSpace = "pre-wrap";
+          body.textContent = msg.content || "";
+        } else {
+          renderMarkdownInto(body, msg.content || "");
+        }
+        card.appendChild(body);
         if (msg.content && msg.content.trim()) {
           const actions = el("div", "msg-actions");
-          const saveMemBtn = el("button", "btn btn-sm", "+ Propose Memory");
+          const saveMemBtn = el("button", "btn btn-yellow btn-sm", "+ Propose Memory");
           saveMemBtn.type = "button";
           saveMemBtn.addEventListener("click", async () => {
             const snippet = msg.content.trim().slice(0, 280);
@@ -263,7 +788,7 @@
             });
             if (res.ok) {
               showToast("Added to Proposed Memories for approval");
-              updateBadges();
+              updateBadgesAndCounts();
             } else {
               showToast(res.data.error || "Could not save memory");
             }
@@ -343,7 +868,7 @@
         showToast(`${res.data.target.toUpperCase()} recovered and replied`);
       }
       await refreshHealth(true);
-    } catch (err) {
+    } catch {
       showToast("Network error contacting local Minnie server");
     } finally {
       state.sending = false;
@@ -395,13 +920,13 @@
 
       const actions = el("div", "button-row");
       if (mem.status !== "approved") {
-        const appBtn = el("button", "btn btn-primary btn-sm", "Approve");
+        const appBtn = el("button", "btn btn-green btn-sm", "Approve");
         appBtn.type = "button";
         appBtn.addEventListener("click", async () => {
           await api(`/memories/${encodeURIComponent(mem.id)}/approve`, { method: "POST", body: {} });
           showToast("Memory approved");
           loadMemories();
-          updateBadges();
+          updateBadgesAndCounts();
         });
         actions.appendChild(appBtn);
       }
@@ -412,7 +937,7 @@
           await api(`/memories/${encodeURIComponent(mem.id)}/reject`, { method: "POST", body: {} });
           showToast("Memory archived");
           loadMemories();
-          updateBadges();
+          updateBadgesAndCounts();
         });
         actions.appendChild(rejBtn);
       }
@@ -422,7 +947,7 @@
         await api(`/memories/${encodeURIComponent(mem.id)}`, { method: "DELETE" });
         showToast("Memory deleted");
         loadMemories();
-        updateBadges();
+        updateBadgesAndCounts();
       });
       actions.appendChild(delBtn);
       card.appendChild(actions);
@@ -448,7 +973,7 @@
       $("mem-filter-status").value = status;
       showToast(`Saved ${status} memory`);
       await loadMemories();
-      await updateBadges();
+      await updateBadgesAndCounts();
     } else {
       showToast(res.data.error || "Could not save memory");
     }
@@ -483,9 +1008,9 @@
               ? "pill pill-danger"
               : "pill pill-muted";
       badges.appendChild(el("span", stCls, task.status));
-      badges.appendChild(el("span", "pill pill-muted", `route: ${task.routing}`));
+      badges.appendChild(el("span", "pill pill-orange", `route: ${task.routing}`));
       if (task.used_endpoint) {
-        badges.appendChild(el("span", "pill pill-pc", `ran on ${task.used_endpoint}`));
+        badges.appendChild(el("span", "pill pill-blue", `ran on ${task.used_endpoint}`));
       }
       if (task.write_obsidian_note) {
         badges.appendChild(el("span", "meta-text", `→ Minnie/${task.write_obsidian_note}`));
@@ -498,7 +1023,9 @@
       card.appendChild(el("div", "meta-text", task.prompt));
 
       if (task.result) {
-        card.appendChild(el("div", "task-result", task.result));
+        const resBox = el("div", "task-result");
+        renderMarkdownInto(resBox, task.result);
+        card.appendChild(resBox);
       }
       if (task.error && task.error.message) {
         card.appendChild(el("div", "meta-text", `Note: ${task.error.message}`));
@@ -512,7 +1039,7 @@
           await api(`/tasks/${encodeURIComponent(task.id)}/cancel`, { method: "POST", body: {} });
           showToast("Task cancelled");
           loadTasks();
-          updateBadges();
+          updateBadgesAndCounts();
         });
         actions.appendChild(cancelBtn);
         card.appendChild(actions);
@@ -540,7 +1067,7 @@
       $("task-note").value = "";
       showToast(`Queued task (${routing})`);
       await loadTasks();
-      await updateBadges();
+      await updateBadgesAndCounts();
     } else {
       showToast(res.data.error || "Could not enqueue task");
     }
@@ -548,8 +1075,10 @@
 
   async function handleRunNextTask() {
     const btn = $("btn-run-next");
-    btn.disabled = true;
-    btn.textContent = "Running…";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Running…";
+    }
     try {
       const res = await api("/tasks/run-next", { method: "POST", body: {} });
       if (!res.ok) {
@@ -565,11 +1094,13 @@
         showToast(`Task "${t.title}" → ${t.status}`);
       }
       await loadTasks();
-      await updateBadges();
+      await updateBadgesAndCounts();
       await refreshHealth(true);
     } finally {
-      btn.disabled = false;
-      btn.textContent = "▶ Run Next Task";
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "▶ Run Next Task";
+      }
     }
   }
 
@@ -582,6 +1113,7 @@
       banner.textContent = "Could not query Obsidian status.";
       return;
     }
+    state.obsidianStatus = data;
     state.obsidianEnabled = Boolean(data.enabled && data.exists);
     $("btn-obs-write").disabled = !state.obsidianEnabled;
 
@@ -612,7 +1144,7 @@
         `Vault: ${data.vault_path} · ${data.note_count} notes (${data.minnie_note_count} in ${data.minnie_subdir}/)`
       )
     );
-    banner.appendChild(el("span", "pill pill-ok", "Connected"));
+    banner.appendChild(el("span", "pill pill-purple", "Connected"));
 
     const notesRes = await api("/obsidian/notes");
     renderObsidianNotes((notesRes.data && notesRes.data.notes) || []);
@@ -643,7 +1175,7 @@
     $("viewer-path").textContent = data.path;
     const perm = $("viewer-perm");
     perm.hidden = false;
-    perm.className = data.writable ? "pill pill-ok" : "pill pill-muted";
+    perm.className = data.writable ? "pill pill-ok" : "pill pill-purple";
     perm.textContent = data.writable ? "Writable (Minnie/)" : "Read-Only";
     $("viewer-content").textContent = data.content || "";
   }
@@ -699,21 +1231,29 @@
     }
   }
 
-  /* ---------- BADGES ---------- */
-  async function updateBadges() {
+  /* ---------- BADGES & COUNTS ---------- */
+  async function updateBadgesAndCounts() {
     try {
-      const [memRes, taskRes] = await Promise.all([
+      const [memAppRes, memPropRes, taskRes] = await Promise.all([
+        api("/memories?status=approved"),
         api("/memories?status=proposed"),
         api("/tasks"),
       ]);
-      const proposedCount = (memRes.data.memories || []).length;
+      const approvedCount = (memAppRes.data.memories || []).length;
+      const proposedCount = (memPropRes.data.memories || []).length;
+      state.memCounts = { approved: approvedCount, proposed: proposedCount };
+
       const bProp = $("badge-proposed");
       bProp.textContent = String(proposedCount);
       bProp.hidden = proposedCount === 0;
 
-      const activeTasks = (taskRes.data.tasks || []).filter(
-        (t) => t.status === "pending" || t.status === "waiting_for_pc"
-      ).length;
+      const allTasks = taskRes.data.tasks || [];
+      const pending = allTasks.filter((t) => t.status === "pending").length;
+      const waiting = allTasks.filter((t) => t.status === "waiting_for_pc").length;
+      const done = allTasks.filter((t) => t.status === "done").length;
+      state.taskCounts = { pending, waiting, done, total: allTasks.length };
+
+      const activeTasks = pending + waiting;
       const bTasks = $("badge-tasks");
       bTasks.textContent = String(activeTasks);
       bTasks.hidden = activeTasks === 0;
@@ -730,7 +1270,18 @@
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
 
-    $("btn-refresh-health").addEventListener("click", () => refreshHealth(false));
+    $("btn-refresh-health").addEventListener("click", () => refreshAllOverview(false));
+    $("btn-nodes-refresh").addEventListener("click", () => refreshAllOverview(false));
+    $("btn-nodes-reset").addEventListener("click", () => {
+      state.nodePos = JSON.parse(JSON.stringify(DEFAULT_NODE_POS));
+      renderNodeMap();
+      showToast("Node layout reset");
+    });
+
+    window.addEventListener("resize", () => {
+      if (state.activeTab === "nodes") renderNodeMap();
+    });
+
     $("btn-new-chat").addEventListener("click", startNewChat);
     $("chat-form").addEventListener("submit", handleSendChat);
     $("chat-input").addEventListener("keydown", (ev) => {
@@ -755,9 +1306,7 @@
     $("obsidian-search-form").addEventListener("submit", handleObsidianSearch);
     $("obsidian-write-form").addEventListener("submit", handleObsidianWrite);
 
-    refreshHealth(true);
-    loadConversations();
-    updateBadges();
+    refreshAllOverview(true);
   }
 
   document.addEventListener("DOMContentLoaded", init);
