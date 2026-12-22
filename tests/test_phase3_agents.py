@@ -415,6 +415,29 @@ class Phase3AgentAdapterTests(unittest.TestCase):
         self.assertEqual(eps["agy"]["usage_summary"]["weekly_pct"], 36)
         self.assertEqual(eps["agy"]["usage_summary"]["badge_short"], "5h 81% · Wk 36%")
 
+    def test_cli_agents_handle_unicode_smart_quotes_and_utf8_env(self) -> None:
+        captured: Dict[str, Any] = {}
+
+        def fake_run(args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            captured["args"] = args
+            captured["env"] = kwargs.get("env", {})
+            return subprocess.CompletedProcess(
+                args,
+                0,
+                stdout=json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "SAVED_UTF8"}}),
+                stderr="",
+            )
+
+        with patch("minnie_router.agents.shutil.which", return_value="/usr/local/bin/codex"), patch(
+            "minnie_router.agents.subprocess.run", side_effect=fake_run
+        ):
+            res = self.router.send("codex", "Save \u201cCalder\u2019s Playground\u201d \u2014 \u2728", mode="think")
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["reply_message"]["content"], "SAVED_UTF8")
+        self.assertEqual(captured["env"].get("LANG"), "C.UTF-8")
+        self.assertEqual(captured["env"].get("LC_ALL"), "C.UTF-8")
+        self.assertEqual(captured["env"].get("PYTHONUTF8"), "1")
+
 
 if __name__ == "__main__":
     unittest.main()
