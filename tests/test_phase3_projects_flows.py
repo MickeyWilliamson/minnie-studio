@@ -181,6 +181,32 @@ class Phase3ProjectsAndFlowsTests(unittest.TestCase):
         self.assertTrue(res["git_summary"]["dirty"])
         self.assertTrue(res["git_summary"]["can_push"])
         self.assertEqual(res["git_summary"]["files"][0]["path"], "design.txt")
+        self.assertIn("--- NEW FILE: design.txt ---", res["git_summary"]["diff_preview"])
+        self.assertIn("Terrarium palette v1", res["git_summary"]["diff_preview"])
+        self.assertEqual(
+            res["git_summary"]["pr_url"],
+            f"https://github.com/example/demo-studio/compare/{res['branch']}?expand=1",
+        )
+
+        # Test sandboxed live HTML preview route (and verify dotfiles/disallowed exts/traversal blocked)
+        (self.repo_dir / "index.html").write_text("<h1>Calder Live</h1>", encoding="utf-8")
+        (self.repo_dir / ".env").write_text("SECRET=nope", encoding="utf-8")
+        (self.repo_dir / "script.py").write_text("print('hi')", encoding="utf-8")
+
+        with self.opener.open(f"http://127.0.0.1:{self.port}/preview/demo-studio/index.html", timeout=3) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/html", resp.headers.get("Content-Type", ""))
+            self.assertIn("Calder Live", resp.read().decode("utf-8"))
+
+        for bad_preview in (
+            "/preview/demo-studio/.env",
+            "/preview/demo-studio/.git/HEAD",
+            "/preview/demo-studio/script.py",
+            "/preview/demo-studio/../outside.html",
+        ):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self.opener.open(f"http://127.0.0.1:{self.port}{bad_preview}", timeout=3)
+            self.assertEqual(ctx.exception.code, 404)
 
         # Now one-tap Push Branch commits for real on minnie/* and verifies exact push command
         orig_run_git = self.router.projects._run_git
