@@ -337,6 +337,84 @@ class Phase3AgentAdapterTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_usage_summary_all_agents_5h_and_weekly(self) -> None:
+        # 1) Send turns to Pi, Gemini, and mocked Codex so SQLite records 5h + 7d usage
+        self.assertTrue(self.router.send("pi", "Hello local Pi")["ok"])
+        self.assertTrue(self.router.send("gemini", "Hello Gemini")["ok"])
+
+        codex_jsonl = "\n".join(
+            [
+                json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "CODEX_OK"}}),
+                json.dumps({"type": "turn.completed", "usage": {"input_tokens": 50, "output_tokens": 20}}),
+            ]
+        )
+
+        def fake_codex(args: List[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            if args[1:] == ["--version"]:
+                return subprocess.CompletedProcess(args, 0, stdout="codex 0.42\n", stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout=codex_jsonl, stderr="")
+
+        real_agy_usage = {
+            "status": "SUCCESS",
+            "command": {
+                "name": "usage",
+                "data": {
+                    "groups": [
+                        {
+                            "name": "Gemini Models",
+                            "buckets": [
+                                {
+                                    "id": "gemini-weekly",
+                                    "window": "weekly",
+                                    "remaining_fraction": 0.3574,
+                                    "reset_time": "2026-12-23T04:15:28Z",
+                                },
+                                {
+                                    "id": "gemini-5h",
+                                    "window": "5h",
+                                    "remaining_fraction": 0.8054,
+                                    "reset_time": "2026-12-22T05:46:40Z",
+                                },
+                            ],
+                        }
+                    ]
+                },
+            },
+        }
+
+        def fake_agy(args: List[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            if args[1:] == ["--version"]:
+                return subprocess.CompletedProcess(args, 0, stdout="agy 1.8.0\n", stderr="")
+            if args[1:] == ["usage", "--json"]:
+                return subprocess.CompletedProcess(args, 0, stdout=json.dumps(real_agy_usage), stderr="")
+            return subprocess.CompletedProcess(args, 0, stdout=json.dumps({"text": "ok"}), stderr="")
+
+        with patch("minnie_router.agents.shutil.which", return_value="/usr/local/bin/cli"), patch.object(
+            self.router.clients["codex"], "_run_subprocess", side_effect=fake_codex
+        ), patch.object(
+            self.router.clients["agy"], "_run_subprocess", side_effect=fake_agy
+        ):
+            self.assertTrue(self.router.send("codex", "Hello Codex")["ok"])
+            h = self.router.health()
+
+        eps = h["endpoints"]
+        self.assertEqual(eps["pi"]["usage_summary"]["tier"], "local_free")
+        self.assertEqual(eps["pi"]["usage_summary"]["badge_short"], "∞ Free Local")
+        self.assertEqual(eps["pi"]["usage_summary"]["local_5h"]["turns"], 1)
+
+        self.assertEqual(eps["gemini"]["usage_summary"]["tier"], "api_tracked")
+        self.assertEqual(eps["gemini"]["usage_summary"]["local_5h"]["turns"], 1)
+        self.assertEqual(eps["gemini"]["usage_summary"]["local_5h"]["tokens"], 20)
+
+        self.assertEqual(eps["codex"]["usage_summary"]["tier"], "subscription_tracked")
+        self.assertEqual(eps["codex"]["usage_summary"]["local_5h"]["turns"], 1)
+        self.assertEqual(eps["codex"]["usage_summary"]["local_5h"]["tokens"], 70)
+
+        self.assertEqual(eps["agy"]["usage_summary"]["tier"], "subscription_quota")
+        self.assertEqual(eps["agy"]["usage_summary"]["five_hour_pct"], 81)
+        self.assertEqual(eps["agy"]["usage_summary"]["weekly_pct"], 36)
+        self.assertEqual(eps["agy"]["usage_summary"]["badge_short"], "5h 81% · Wk 36%")
+
 
 if __name__ == "__main__":
     unittest.main()

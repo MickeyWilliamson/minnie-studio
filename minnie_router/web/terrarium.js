@@ -164,6 +164,11 @@
       const h = healthEps[item.endpoint] || {};
       const act = activeMap[item.endpoint] || null;
       const quota = h.quota || item.quota || quotaMap[item.endpoint] || null;
+      const usageSummary = h.usage_summary || item.usage_summary || null;
+      const fiveHrPct =
+        usageSummary && typeof usageSummary.five_hour_pct === "number"
+          ? usageSummary.five_hour_pct
+          : extractQuotaPercent(quota);
       return {
         ...item,
         ok: Boolean(h.ok),
@@ -173,7 +178,8 @@
         active: act,
         working: Boolean(act),
         quota,
-        quotaPct: extractQuotaPercent(quota),
+        quotaPct: fiveHrPct,
+        usageSummary,
       };
     });
   }
@@ -677,11 +683,18 @@
         })
       );
       pill.appendChild(svgEl("text", { x: -42, y: 1, class: "t-label-name" }, agent.role_name.slice(0, 16)));
+      const us = agent.usageSummary;
       const subTxt = agent.working
         ? `${agent.active.status === "building" ? "Building" : "Thinking"}…`
-        : agent.quotaPct !== null
-          ? `${agent.endpoint.toUpperCase()} · ${agent.quotaPct}% left`
-          : `${agent.endpoint.toUpperCase()} · ${agent.ok ? "awake" : "resting"}`;
+        : !agent.ok
+          ? `${agent.endpoint.toUpperCase()} · resting`
+          : us && us.tier === "subscription_quota"
+            ? us.badge_short.slice(0, 18)
+            : us && us.tier === "local_free"
+              ? `${agent.endpoint.toUpperCase()} · ∞ free`
+              : us && us.chip_badge
+                ? `${agent.endpoint.toUpperCase()} · ${us.chip_badge}`.slice(0, 19)
+                : `${agent.endpoint.toUpperCase()} · awake`;
       pill.appendChild(svgEl("text", { x: -42, y: 13, class: "t-label-sub" }, subTxt));
       grp.appendChild(pill);
 
@@ -809,8 +822,49 @@
     addMeta("Latency", agent.ok && agent.latency_ms !== undefined ? `${agent.latency_ms} ms` : "—");
     container.appendChild(grid);
 
-    // Live quota bar when present (e.g. Antigravity)
-    if (agent.quotaPct !== null) {
+    // Unified 5-Hour & Weekly Usage / Energy box for ALL agents
+    const us = agent.usageSummary;
+    if (us) {
+      const qBox = el("div", "t-quota-box");
+      if (typeof us.five_hour_pct === "number") {
+        const r5 = el("div", "t-quota-row");
+        r5.appendChild(el("span", null, "5-Hour Energy"));
+        r5.appendChild(el("span", null, `${us.five_hour_pct}% remaining`));
+        qBox.appendChild(r5);
+        const tr5 = el("div", "t-quota-track");
+        const f5 = el("div", "t-quota-fill");
+        f5.style.width = `${us.five_hour_pct}%`;
+        tr5.appendChild(f5);
+        qBox.appendChild(tr5);
+      } else {
+        const r5 = el("div", "t-quota-row");
+        r5.appendChild(el("span", null, "5-Hour Window"));
+        r5.appendChild(el("span", null, us.five_hour_label));
+        qBox.appendChild(r5);
+      }
+
+      if (typeof us.weekly_pct === "number") {
+        const rw = el("div", "t-quota-row");
+        rw.appendChild(el("span", null, "Weekly Energy"));
+        rw.appendChild(el("span", null, `${us.weekly_pct}% remaining`));
+        qBox.appendChild(rw);
+        const trw = el("div", "t-quota-track");
+        const fw = el("div", "t-quota-fill");
+        fw.style.width = `${us.weekly_pct}%`;
+        trw.appendChild(fw);
+        qBox.appendChild(trw);
+      } else {
+        const rw = el("div", "t-quota-row");
+        rw.appendChild(el("span", null, "Weekly (7d) Window"));
+        rw.appendChild(el("span", null, us.weekly_label));
+        qBox.appendChild(rw);
+      }
+
+      if (us.note) {
+        qBox.appendChild(el("div", "terrarium-subtitle", us.note));
+      }
+      container.appendChild(qBox);
+    } else if (agent.quotaPct !== null) {
       const weeklyPct = extractWeeklyQuotaPercent(agent.quota);
       const qBox = el("div", "t-quota-box");
       const qRow = el("div", "t-quota-row");
