@@ -1,0 +1,652 @@
+/* Minnie Living Glass Terrarium — Scoped Earthy Botanical Palette
+ * Strictly scoped to #panel-terrarium and the .tab-btn[data-tab="terrarium"] button
+ * so the 80s Primal Memphis Studio theme remains untouched everywhere else.
+ */
+
+.tab-btn[data-tab="terrarium"].is-active {
+  background: #4e7a52;
+  color: #fbf6ec;
+  border-color: #29442e;
+  box-shadow: 2px 2px 0 #29442e;
+}
+
+#panel-terrarium {
+  /* Earthy Botanical Design Tokens */
+  --t-parchment: #f5efe3;
+  --t-linen: #fbf7ef;
+  --t-linen-deep: #ebe1cf;
+  --t-bark: #5a4332;
+  --t-bark-soft: #8f745b;
+  --t-ink: #2b2119;
+  --t-muted: #6c5949;
+  --t-moss-dark: #2c5236;
+  --t-moss: #4d7c52;
+  --t-sage: #82a876;
+  --t-lichen: #cddab0;
+  --t-clay: #c66446;
+  --t-clay-deep: #9c452b;
+  --t-amber: #e2a23b;
+  --t-amethyst: #8766a6;
+  --t-soil-top: #5c402c;
+  --t-soil-mid: #3c291d;
+  --t-soil-deep: #261911;
+  --t-radius: 20px;
+  --t-radius-sm: 12px;
+  --t-shadow: 0 10px 28px rgba(45, 32, 20, 0.12);
+  --t-shadow-sm: 0 3px 10px rgba(45, 32, 20, 0.09);
+  --t-serif: Georgia, "Iowan Old Style", "Palatino Linotype", serif;
+  --t-sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+
+  color: var(--t-ink);
+  font-family: var(--t-sans);
+  container-type: inline-size;
+  container-name: terrarium-panel;
+}
+
+.terrarium-shell {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 380px);
+  gap: 18px;
+  padding: 16px;
+  border-radius: var(--t-radius);
+  border: 2px solid color-mix(in srgb, var(--t-bark) 42%, transparent);
+  background:
+    radial-gradient(circle at 14% 10%, rgba(235, 208, 162, 0.42), transparent 46%),
+    radial-gradient(circle at 86% 88%, rgba(130, 168, 118, 0.22), transparent 50%),
+    linear-gradient(160deg, var(--t-parchment) 0%, #ede3d1 100%);
+  box-shadow: var(--t-shadow);
+}
+
+@container terrarium-panel (max-width: 920px) {
+  .terrarium-shell {
+    grid-template-columns: 1fr;
+    padding: 12px;
+    gap: 14px;
+  }
+}
+
+/* Stage Card */
+.terrarium-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  background: var(--t-linen);
+  border: 1.5px solid color-mix(in srgb, var(--t-bark) 28%, transparent);
+  border-radius: 18px;
+  padding: 14px 16px;
+  box-shadow: var(--t-shadow-sm);
+}
+
+.terrarium-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.terrarium-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.terrarium-heading h2 {
+  margin: 0;
+  font-family: var(--t-serif);
+  font-size: clamp(1.1rem, 0.95rem + 0.6vw, 1.4rem);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--t-moss-dark);
+}
+
+.terrarium-subtitle {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--t-muted);
+}
+
+.terrarium-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.t-chip-btn {
+  border: 1.5px solid color-mix(in srgb, var(--t-bark) 34%, transparent);
+  background: var(--t-parchment);
+  color: var(--t-ink);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.12s ease;
+}
+
+.t-chip-btn:hover {
+  background: var(--t-linen-deep);
+  border-color: var(--t-bark);
+}
+
+.t-chip-btn.is-active {
+  background: var(--t-moss);
+  color: var(--t-linen);
+  border-color: var(--t-moss-dark);
+}
+
+.t-chip-btn:focus-visible,
+.t-btn:focus-visible {
+  outline: 3px solid var(--t-clay);
+  outline-offset: 2px;
+}
+
+/* Glass Dome Viewport */
+.terrarium-vessel-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 360px;
+  aspect-ratio: 900 / 540;
+  max-height: 62dvh;
+  width: 100%;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1.5px solid color-mix(in srgb, var(--t-bark) 25%, transparent);
+  background: #e9e0cf;
+}
+
+.terrarium-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+
+/* Interactive SVG hit targets */
+.t-interactive {
+  cursor: pointer;
+  outline: none;
+}
+
+.t-interactive:focus-visible .t-focus-ring {
+  opacity: 1;
+}
+
+.t-focus-ring {
+  opacity: 0;
+  fill: none;
+  stroke: var(--t-clay);
+  stroke-width: 3;
+  stroke-dasharray: 5 4;
+  transition: opacity 0.15s ease;
+}
+
+.t-creature-group {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  transition: opacity 0.25s ease, filter 0.25s ease;
+}
+
+.t-creature-group.is-selected .t-focus-ring {
+  opacity: 1;
+  stroke: var(--t-amber);
+}
+
+.t-creature-group.is-offline {
+  opacity: 0.78;
+}
+
+.t-label-pill rect {
+  fill: rgba(251, 247, 239, 0.92);
+  stroke: rgba(90, 67, 50, 0.45);
+  stroke-width: 1.4;
+}
+
+#panel-terrarium[data-light="night"] .t-label-pill rect {
+  fill: rgba(28, 41, 38, 0.9);
+  stroke: rgba(205, 218, 176, 0.42);
+}
+
+.t-label-name {
+  font-family: var(--t-sans);
+  font-size: 11px;
+  font-weight: 800;
+  fill: #2b2119;
+}
+
+.t-label-sub {
+  font-family: var(--t-sans);
+  font-size: 9.5px;
+  font-weight: 600;
+  fill: #6c5949;
+}
+
+#panel-terrarium[data-light="night"] .t-label-name {
+  fill: #f6efe1;
+}
+
+#panel-terrarium[data-light="night"] .t-label-sub {
+  fill: #c6d5b2;
+}
+
+/* Compositor-only organic animations, opted in under reduced-motion preference & not paused */
+@keyframes t-breathe {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-2.5px) scale(1.02); }
+}
+
+@keyframes t-hover-fly {
+  0%, 100% { transform: translate(0px, 0px); }
+  35% { transform: translate(5px, -6px); }
+  70% { transform: translate(-4px, -2px); }
+}
+
+@keyframes t-sway {
+  0%, 100% { transform: rotate(-1.5deg); }
+  50% { transform: rotate(1.8deg); }
+}
+
+@keyframes t-pulse-aura {
+  0%, 100% { opacity: 0.36; transform: scale(0.96); }
+  50% { opacity: 0.82; transform: scale(1.09); }
+}
+
+@keyframes t-spore-rise {
+  0% { opacity: 0; transform: translateY(8px) scale(0.7); }
+  35% { opacity: 0.9; }
+  100% { opacity: 0; transform: translateY(-34px) scale(1.1); }
+}
+
+@keyframes t-zzz {
+  0% { opacity: 0; transform: translate(0px, 2px) scale(0.85); }
+  40% { opacity: 0.85; }
+  100% { opacity: 0; transform: translate(8px, -14px) scale(1.08); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #panel-terrarium:not([data-motion="paused"]) .t-anim-breathe {
+    animation: t-breathe 4.4s ease-in-out infinite;
+  }
+  #panel-terrarium:not([data-motion="paused"]) .t-anim-fly {
+    animation: t-hover-fly 5.6s ease-in-out infinite;
+  }
+  #panel-terrarium:not([data-motion="paused"]) .t-anim-sway {
+    transform-box: fill-box;
+    transform-origin: center top;
+    animation: t-sway 5.2s ease-in-out infinite;
+  }
+  #panel-terrarium:not([data-motion="paused"]) .t-anim-fern {
+    transform-box: fill-box;
+    transform-origin: center bottom;
+    animation: t-sway 6.4s ease-in-out infinite;
+  }
+  #panel-terrarium:not([data-motion="paused"]) .t-anim-working {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: t-pulse-aura 1.8s ease-in-out infinite;
+  }
+  #panel-terrarium:not([data-motion="paused"]) .t-anim-spore {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: t-spore-rise 3.4s ease-out infinite;
+  }
+  #panel-terrarium:not([data-motion="paused"]) .t-anim-zzz {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: t-zzz 3.2s ease-out infinite;
+  }
+}
+
+/* Mist layer */
+.t-mist-overlay {
+  opacity: 0;
+  transition: opacity 0.45s ease;
+  pointer-events: none;
+}
+
+#panel-terrarium[data-mist="on"] .t-mist-overlay {
+  opacity: 1;
+}
+
+/* Bottom Ecology Strip */
+.terrarium-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--t-muted);
+}
+
+.t-eco-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.t-eco-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--t-parchment);
+  border: 1px solid color-mix(in srgb, var(--t-bark) 25%, transparent);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--t-ink);
+  cursor: pointer;
+}
+
+.t-eco-pill:hover {
+  background: var(--t-linen-deep);
+}
+
+.t-eco-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+/* Calm Earthy Side Drawer */
+.terrarium-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--t-linen);
+  border: 1.5px solid color-mix(in srgb, var(--t-bark) 28%, transparent);
+  border-radius: 18px;
+  padding: 16px;
+  box-shadow: var(--t-shadow-sm);
+}
+
+.t-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1.5px dashed color-mix(in srgb, var(--t-bark) 28%, transparent);
+  padding-bottom: 10px;
+}
+
+.t-drawer-title {
+  margin: 0;
+  font-family: var(--t-serif);
+  font-size: 1.18rem;
+  color: var(--t-moss-dark);
+  line-height: 1.2;
+}
+
+.t-drawer-sub {
+  margin: 3px 0 0 0;
+  font-size: 12px;
+  color: var(--t-muted);
+}
+
+.t-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  border: 1.5px solid transparent;
+  white-space: nowrap;
+}
+
+.t-badge-online {
+  background: #dcecd5;
+  color: var(--t-moss-dark);
+  border-color: var(--t-moss);
+}
+
+.t-badge-sleep {
+  background: #f0e3cf;
+  color: #7c5130;
+  border-color: #c89b6e;
+}
+
+.t-badge-working {
+  background: #f9e4bc;
+  color: #794908;
+  border-color: var(--t-amber);
+}
+
+.t-badge-clay {
+  background: #f4ddd5;
+  color: var(--t-clay-deep);
+  border-color: var(--t-clay);
+}
+
+.t-badge-amethyst {
+  background: #eae1f3;
+  color: #543970;
+  border-color: var(--t-amethyst);
+}
+
+.t-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.t-meta-card {
+  background: var(--t-parchment);
+  border: 1px solid color-mix(in srgb, var(--t-bark) 20%, transparent);
+  border-radius: var(--t-radius-sm);
+  padding: 8px 10px;
+}
+
+.t-meta-label {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--t-muted);
+}
+
+.t-meta-value {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--t-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Quota Meter */
+.t-quota-box {
+  background: var(--t-parchment);
+  border: 1px solid color-mix(in srgb, var(--t-moss) 30%, transparent);
+  border-radius: var(--t-radius-sm);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.t-quota-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--t-moss-dark);
+}
+
+.t-quota-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--t-linen-deep);
+  overflow: hidden;
+}
+
+.t-quota-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--t-moss), var(--t-amber));
+  transition: width 0.35s ease;
+}
+
+/* Earthy Form & Buttons */
+.t-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.t-section-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--t-bark);
+}
+
+#panel-terrarium input[type="text"],
+#panel-terrarium select,
+#panel-terrarium textarea {
+  background: #fffdf8;
+  color: var(--t-ink);
+  border: 1.5px solid color-mix(in srgb, var(--t-bark) 34%, transparent);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-family: var(--t-sans);
+  font-size: 13px;
+}
+
+#panel-terrarium input:focus,
+#panel-terrarium select:focus,
+#panel-terrarium textarea:focus {
+  outline: 2.5px solid var(--t-moss);
+  outline-offset: 1px;
+}
+
+.t-btn-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.t-btn {
+  border: 1.5px solid var(--t-moss-dark);
+  background: var(--t-moss);
+  color: var(--t-linen);
+  border-radius: 10px;
+  padding: 7px 13px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+.t-btn:hover:not(:disabled) {
+  background: var(--t-moss-dark);
+}
+
+.t-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.t-btn-clay {
+  background: var(--t-clay);
+  border-color: var(--t-clay-deep);
+  color: #fffaf4;
+}
+
+.t-btn-clay:hover:not(:disabled) {
+  background: var(--t-clay-deep);
+}
+
+.t-btn-soft {
+  background: var(--t-parchment);
+  border-color: color-mix(in srgb, var(--t-bark) 36%, transparent);
+  color: var(--t-ink);
+}
+
+.t-btn-soft:hover:not(:disabled) {
+  background: var(--t-linen-deep);
+}
+
+.t-btn-sm {
+  padding: 5px 10px;
+  font-size: 11.5px;
+}
+
+.t-reply-card {
+  background: #fffcf5;
+  border: 1.5px solid color-mix(in srgb, var(--t-moss) 32%, transparent);
+  border-radius: var(--t-radius-sm);
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--t-ink);
+}
+
+.t-reply-card.is-error {
+  border-color: var(--t-clay);
+  background: #fdf2ee;
+  color: var(--t-clay-deep);
+}
+
+.t-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.t-list-item {
+  background: var(--t-parchment);
+  border: 1px solid color-mix(in srgb, var(--t-bark) 22%, transparent);
+  border-radius: var(--t-radius-sm);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.t-list-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--t-muted);
+}
+
+.t-details {
+  border: 1px solid color-mix(in srgb, var(--t-bark) 22%, transparent);
+  border-radius: var(--t-radius-sm);
+  padding: 8px 10px;
+  background: var(--t-parchment);
+}
+
+.t-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--t-bark);
+}
+
+.t-details-body {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

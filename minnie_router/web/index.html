@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Minnie — Primal Memphis Studio</title>
   <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/terrarium.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -29,6 +30,9 @@
       <nav class="tab-nav" role="tablist" aria-label="Minnie sections">
         <button class="tab-btn is-active" role="tab" aria-selected="true" data-tab="nodes">
           Nodes
+        </button>
+        <button class="tab-btn" role="tab" aria-selected="false" data-tab="terrarium">
+          Terrarium
         </button>
         <button class="tab-btn" role="tab" aria-selected="false" data-tab="chat">
           Chat
@@ -98,6 +102,47 @@
             <p class="meta-text" id="insp-subtitle">Click any node on the map to inspect its live state and jump straight to actions.</p>
             <div class="inspector-stats" id="insp-stats"></div>
             <div class="inspector-actions" id="insp-actions"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- TERRARIUM TAB (Earthy Living Glass Habitat) -->
+      <section class="panel" id="panel-terrarium" role="tabpanel" hidden>
+        <div class="terrarium-shell">
+          <div class="terrarium-stage">
+            <div class="terrarium-bar">
+              <div class="terrarium-heading">
+                <h2>Living Glass Terrarium</h2>
+                <p class="terrarium-subtitle">Click any creature, glowing mushroom, seed pod, or crystal to tend your studio.</p>
+              </div>
+              <div class="terrarium-controls" role="group" aria-label="Terrarium atmosphere controls">
+                <button class="t-chip-btn" type="button" data-t-light="auto">Auto Light</button>
+                <button class="t-chip-btn" type="button" data-t-light="day">Sun</button>
+                <button class="t-chip-btn" type="button" data-t-light="dusk">Dusk</button>
+                <button class="t-chip-btn" type="button" data-t-light="night">Night</button>
+                <button class="t-chip-btn" type="button" id="btn-terrarium-mist">Mist</button>
+                <button class="t-chip-btn" type="button" id="btn-terrarium-motion">⏸ Pause Motion</button>
+              </div>
+            </div>
+
+            <div class="terrarium-vessel-wrap">
+              <svg
+                class="terrarium-svg"
+                id="terrarium-svg"
+                viewBox="0 0 900 540"
+                role="img"
+                aria-label="Interactive botanical glass terrarium displaying Minnie Studio agents, memory mushrooms, task seed pods, and Obsidian crystal"
+              ></svg>
+            </div>
+
+            <div class="terrarium-legend">
+              <div class="t-eco-pills" id="terrarium-eco-pills"></div>
+              <span>Awake creatures glow softly; optional resting agents curl up until ready.</span>
+            </div>
+          </div>
+
+          <aside class="terrarium-drawer" id="terrarium-drawer" aria-live="polite">
+            <p class="terrarium-subtitle">Select an inhabitant inside the glass dome to inspect or whisper a seed.</p>
           </aside>
         </div>
       </section>
@@ -335,5 +380,6 @@
   </div>
 
   <script src="/static/app.js" defer></script>
+  <script src="/static/terrarium.js" defer></script>
 </body>
 </html>

@@ -217,6 +217,7 @@
 
   /* ---------- TABS ---------- */
   function switchTab(tabName) {
+    const prevTab = state.activeTab;
     state.activeTab = tabName;
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       const active = btn.dataset.tab === tabName;
@@ -228,8 +229,14 @@
       panel.classList.toggle("is-active", active);
       panel.hidden = !active;
     });
+    if (prevTab === "terrarium" && tabName !== "terrarium" && window.MinnieTerrarium) {
+      window.MinnieTerrarium.deactivate();
+    }
     if (tabName === "nodes") {
       refreshAllOverview(true);
+    }
+    if (tabName === "terrarium" && window.MinnieTerrarium) {
+      refreshAllOverview(true).then(() => window.MinnieTerrarium.activate());
     }
     if (tabName === "memory") loadMemories();
     if (tabName === "tasks") loadTasks();
@@ -639,6 +646,9 @@
     ]);
     if (state.activeTab === "nodes") {
       renderNodeMap();
+    }
+    if (state.activeTab === "terrarium" && window.MinnieTerrarium) {
+      window.MinnieTerrarium.refresh();
     }
   }
 
@@ -1308,6 +1318,25 @@
 
     refreshAllOverview(true);
   }
+
+  window.MinnieStudio = {
+    api,
+    el,
+    showToast,
+    renderMarkdownInto,
+    getState: () => state,
+    refreshAllOverview,
+    switchTab,
+    openConversation,
+    selectChatTarget: (ep) => {
+      const modeSel = $("chat-mode");
+      if (modeSel && Array.from(modeSel.options).some((o) => o.value === ep)) {
+        modeSel.value = ep;
+      }
+      const inp = $("chat-input");
+      if (inp) inp.focus();
+    },
+  };
 
   document.addEventListener("DOMContentLoaded", init);
 })();

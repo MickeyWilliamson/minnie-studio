@@ -85,12 +85,22 @@ class Phase2WebAppTests(unittest.TestCase):
             html = resp.read().decode("utf-8")
             self.assertIn("Minnie", html)
             self.assertIn("/static/app.js", html)
+            self.assertIn("/static/terrarium.js", html)
+            self.assertIn("panel-terrarium", html)
 
         with self.opener.open(f"http://127.0.0.1:{self.port}/static/styles.css", timeout=3) as resp:
             self.assertEqual(resp.status, 200)
             self.assertIn("text/css", resp.headers.get("Content-Type", ""))
 
+        with self.opener.open(f"http://127.0.0.1:{self.port}/static/terrarium.css", timeout=3) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/css", resp.headers.get("Content-Type", ""))
+
         with self.opener.open(f"http://127.0.0.1:{self.port}/static/app.js", timeout=3) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("javascript", resp.headers.get("Content-Type", ""))
+
+        with self.opener.open(f"http://127.0.0.1:{self.port}/static/terrarium.js", timeout=3) as resp:
             self.assertEqual(resp.status, 200)
             self.assertIn("javascript", resp.headers.get("Content-Type", ""))
 
