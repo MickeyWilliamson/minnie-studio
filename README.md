@@ -80,8 +80,10 @@ systemctl --user restart minnie-studio.service
   - `POST /relay` (`from`, `to`, `message`, optional `instruction`, `round_trip`)
 - **Patchbay Flows**:
   - `GET /flows`, `POST /flows`, `DELETE /flows/<id>`, `POST /flows/<id>/run`
-- **Sandboxed Projects (Builder Mode)**:
+- **Sandboxed Projects & Private Live Preview (Builder Mode)**:
   - `GET /projects`, `GET /projects/<name>/diff`, `POST /projects/<name>/push`
+  - `GET /preview/<name>/<rel_path>` (sandboxed static HTML/CSS/JS/media preview for private repos; blocks `.env`, `.git`, `.py`, and path traversal)
+- **Agent Onboarding**: See `AGENTS.md` for architecture, zero-dependency guardrails, and PR workflow instructions for Codex, Antigravity, and other coding agents.
 - **Hybrid Memory**:
   - `GET /memories`, `POST /memories`, `POST /memories/<id>/approve`, `POST /memories/<id>/reject`, `DELETE /memories/<id>`
 - **Task Queue**:

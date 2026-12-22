@@ -1,22 +1,35 @@
 # Project Minnie - Handoff
-Date: 2026-12-21 (Updated: Current Studio State)
+Date: 2026-12-21 (Updated: All 4 Studio Phases Live & Verified on Pi)
 
 ## Current Studio Status (Read First)
-- **Always-on Pi Deployment (Verified):** Running at `/home/harrytortus/minnie-studio` via `minnie-studio.service` (systemd user service + linger) and Tailscale Serve at `https://harrytortus-pi.tail6fd92f.ts.net/` (survived a real Pi reboot). Older backup at `/home/harrytortus/MinnieBot` remains untouched.
-- **Zero-Dependency Backend (Python 3.11 stdlib, loopback `127.0.0.1:8787`):**
-  - SQLite WAL (`data/minnie.db`) for conversations, hybrid memory (`approved`/`proposed`/`archived`), durable task queue (per-agent routing + `waiting_for_pc`), saved Patchbay Flows, and customizable Studio Roster profiles.
-  - Obsidian vault connector (`/opt/obsidian-vault`: read-only whole vault, write-only inside `Minnie/`, synced to phone via Syncthing).
-  - **Phase 1 Multi-Agent Engine:** Supports `pi` (Ollama local), `pc` (optional Windows LM Studio via Tailscale HTTPS — never silently rerouted), `gemini` (free-tier Gemini Light Chat via `GEMINI_API_KEY` env var), `agy` (Antigravity CLI on Google AI Pro with live `agy usage --json` quota telemetry), and `codex` (OpenAI Codex CLI on \$20 ChatGPT Plus).
-  - **Two Safety Modes:** Default `think` mode is read-only & quota-frugal; opt-in `build` mode works only inside a configured `projects.root_dir` on safe `minnie/<slug>` git branches with a diff summary and one-tap Push (hard-blocks pushing to `main`/`master`).
+- **Always-on Pi Deployment (Verified):** Running 24/7 at `/home/harrytortus/minnie-studio` via `minnie-studio.service` (systemd user service + linger, with `LANG=C.UTF-8`, `LC_ALL=C.UTF-8`, `PYTHONUTF8=1`, and `EnvironmentFile=-%h/.config/minnie-studio/secrets.env`) behind Tailscale Serve at `https://harrytortus-pi.tail6fd92f.ts.net/` (survived a real Pi reboot). Older backup at `/home/harrytortus/MinnieBot` remains untouched.
+- **All 5 Agents Live & Verified on Pi:**
+  1. **`pi` (`ollama`, `qwen2.5:1.5b`)** — Always-On Keeper (`moss-beetle`), required local model, `∞ Free Local`.
+  2. **`pc` (`openai_compat`, `qwen/qwen3-4b`)** — Private Drafter (`terracotta-owl`), optional Windows PC LM Studio via Tailscale HTTPS (`allow_tailscale_https: true`), `∞ Free Local`, never silently rerouted.
+  3. **`gemini` (`gemini_api`, `gemini-2.5-flash`)** — Quick Muse (`sun-firefly`), Google AI Studio free-tier key stored in `~/.config/minnie-studio/secrets.env` (`chmod 600`), zero Antigravity quota burn.
+  4. **`agy` (`agy_cli`, `/home/harrytortus/.local/bin/agy`)** — Creative Architect (`crystal-fern`), Google AI Pro subscription (`Think`: `Gemini Hydrogen`, `Build`: `Gemini Neon`), displaying real live **5-Hour + Weekly** quota bars & reset times from `agy usage --json`.
+  5. **`codex` (`codex_cli`, `/home/harrytortus/.local/bin/codex`)** — Code Crafter (`mycelium-weaver`), \$20 ChatGPT Plus subscription (`Think`: `--sandbox read-only`, `Build`: `--sandbox workspace-write`), with live rolling 5h & 7d turn/token usage tracking.
+- **GitHub SSH + Sandboxed Builder Mode (Verified End-to-End):**
+  - Pi authenticated to GitHub via `~/.ssh/id_ed25519` (`ssh -T git@github.com` confirmed) with global git `user.name` / `user.email` configured.
+  - Sandboxed folder `/home/harrytortus/minnie-projects` currently contains cloned `minnie-studio` and private `playground` repos.
+  - Verified live end-to-end loop: attached Obsidian `Lists/Art.md` → `@codex` Build Mode created `playground/index.html` (interactive Alexander Calder hanging mobile) on safe `minnie/` branch → one-tap **⬆ Push Branch to GitHub** succeeded cleanly!
+  - Private sandboxed **`GET /preview/<project>/<file>`** serves HTML/CSS/JS/media live over Tailscale from private repos (blocking `.env`, `.git`, `.py`, and path traversal with `404`), with **`👁 Preview ↗`**, brand-new `[??]` file code previews, and one-tap **`Open PR on GitHub ↗`** links on Build Diff cards and the Projects Inspector.
 - **Dual-World UI (`minnie_router/web/`):**
-  - **Primal Memphis Studio:** Bright 80s Memphis UI with interactive **Visual Patchbay Node Map** (dynamic agents, saved drag positions, live pulses, reusable wired Flows), **Multi-Agent Studio Chat** (Agent Chips + `@mentions`, Think/Build toggle, Obsidian note & Project pickers, search/rename/delete, mobile drawer), Memory, Tasks, and Obsidian tabs.
-  - **Living Glass Terrarium (`Phase 2`):** Earthy botanical glass habitat juxtaposed against Primal Memphis with animated agent creatures, memory mushrooms, task seed pods, Obsidian crystal, lighting/mist/motion controls, and a calm earthy interactive drawer.
-- **Git Workflow Preference:** Always build new updates on a feature branch and open a **GitHub Pull Request** against `main` for review/merge. Never commit `data/` or secrets.
-- **Safe Pi Update Command (after merging a PR to `main`):**
+  - **Primal Memphis Studio:** Interactive **Visual Patchbay Node Map** (dynamic 5-agent + Projects nodes, saved drag positions, live pulses, reusable **⚡ Wire Flow** pipelines, 5h + Weekly quota bars), **Multi-Agent Studio Chat** (one-tap Agent Chips + `@mentions`, Think vs. Build toggle, Obsidian note & Project pickers, Build Diff review card, chat search/rename/delete, mobile drawer), Hybrid Memory, Task Queue, and Obsidian Vault tabs.
+  - **Living Glass Terrarium:** Scoped earthy botanical glass habitat juxtaposed against Primal Memphis — animated creatures reacting to live online status & quota, glowing memory mushrooms, swaying task seed pods, Obsidian crystal, lighting/mist/motion controls, and calm earthy drawer.
+- **Agent & Git Workflow Rules (also documented in `AGENTS.md`):**
+  - Keep everything zero-dependency Python 3.11 stdlib + loopback-only (`127.0.0.1:8787`).
+  - Always create a **feature branch + GitHub Pull Request** against `main` (do not push directly to `main`).
+  - Never commit `data/` or secrets; never touch `/home/harrytortus/MinnieBot`.
+  - Unit tests: `python -m unittest discover -s tests -v` (`29/29 OK`) + `node --check minnie_router/web/app.js` / `terrarium.js`.
+- **Safe Pi Update Command (after merging any PR to `main`):**
   ```bash
-  cd ~/minnie-studio && git fetch origin main && git reset --mixed origin/main && git checkout -- minnie_router tests config.pi.example.json minnie.py .gitignore README.md && systemctl --user restart minnie-studio.service
+  cd ~/minnie-studio && git fetch origin main && git reset --mixed origin/main && git checkout -- minnie_router tests config.pi.example.json minnie.py .gitignore README.md AGENTS.md PROJECT-MINNIE-HANDOFF-2026-12-21.md && systemctl --user restart minnie-studio.service
   ```
-- **Remaining Next Milestone (Phase 4):** One-time SSH setup on the Pi to install & sign into `agy` (Google AI Pro) and `codex` (ChatGPT Plus), optionally add `GEMINI_API_KEY` in a `chmod 600` systemd `EnvironmentFile`, and clone desired GitHub repos into `/home/harrytortus/minnie-projects/`.
+- **Great Next Ideas for Future Sessions:**
+  - Deepen the **Terrarium** (click-to-chat multi-turn history in the calm drawer, subtle soundscape toggle, interactive mycelium links when Flows run).
+  - Add a **Branch Switcher / "New Safe Branch"** control inside the Projects Inspector so each new playground experiment can easily start on a fresh `minnie/<topic>` branch instead of reusing the current `minnie/` branch.
+  - Optional background task worker loop (auto-draining `waiting_for_pc` tasks the moment Windows PC wakes up).
 
 ---
 
