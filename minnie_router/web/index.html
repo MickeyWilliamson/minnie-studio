@@ -19,13 +19,13 @@
     </div>
 
     <header class="topbar">
-      <div class="brand-group">
-        <div class="brand-mark" aria-hidden="true">M</div>
-        <div>
-          <h1 class="brand-title">MINNIE STUDIO</h1>
-          <p class="brand-subtitle">Local AI Hub · Pi + Optional PC</p>
+        <div class="brand-group">
+          <div class="brand-mark" aria-hidden="true">M</div>
+          <div>
+            <h1 class="brand-title">MINNIE STUDIO</h1>
+            <p class="brand-subtitle">Multi-Agent Creative Hub · 24/7 Pi + Cloud + PC</p>
+          </div>
         </div>
-      </div>
 
       <nav class="tab-nav" role="tablist" aria-label="Minnie sections">
         <button class="tab-btn is-active" role="tab" aria-selected="true" data-tab="nodes">
@@ -64,18 +64,27 @@
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
     <main class="workspace">
-      <!-- NODES TAB (Interactive Studio Map) -->
+      <!-- NODES TAB (Visual Patchbay Map) -->
       <section class="panel is-active" id="panel-nodes" role="tabpanel">
         <div class="nodes-layout">
           <div class="card node-stage-card">
             <div class="card-header-row">
               <div class="node-header-left">
-                <h2>Live System Node Map</h2>
+                <h2>Visual Patchbay Map</h2>
                 <span class="pill pill-muted" id="nodes-overall-pill">Checking…</span>
               </div>
               <div class="button-row">
+                <button class="btn btn-orange btn-sm" id="btn-wire-flow" type="button">⚡ Wire Flow</button>
                 <button class="btn btn-secondary btn-sm" id="btn-nodes-refresh" type="button">↻ Probe All</button>
                 <button class="btn btn-secondary btn-sm" id="btn-nodes-reset" type="button">Reset Layout</button>
+              </div>
+            </div>
+
+            <div class="wire-banner" id="wire-banner" hidden>
+              <span><strong>Wire Flow Mode:</strong> Click agent nodes in order to chain them into a reusable Flow.</span>
+              <div class="button-row">
+                <button class="btn btn-secondary btn-sm" id="btn-wire-clear" type="button">Clear</button>
+                <button class="btn btn-danger btn-sm" id="btn-wire-cancel" type="button">Done</button>
               </div>
             </div>
 
@@ -85,23 +94,24 @@
             </div>
 
             <div class="node-legend">
-              <span class="legend-item"><span class="legend-dot bg-green"></span>Pi Ollama</span>
-              <span class="legend-item"><span class="legend-dot bg-blue"></span>PC LM Studio</span>
-              <span class="legend-item"><span class="legend-dot bg-yellow"></span>Memory</span>
-              <span class="legend-item"><span class="legend-dot bg-orange"></span>Tasks</span>
-              <span class="legend-item"><span class="legend-dot bg-purple"></span>Obsidian</span>
-              <span class="meta-text">Tip: Click any node to inspect, or drag nodes to rearrange.</span>
+              <span class="legend-item"><span class="legend-dot bg-green"></span>Pi</span>
+              <span class="legend-item"><span class="legend-dot bg-blue"></span>PC</span>
+              <span class="legend-item"><span class="legend-dot bg-yellow"></span>Gemini / Memory</span>
+              <span class="legend-item"><span class="legend-dot bg-purple"></span>Antigravity / Vault</span>
+              <span class="legend-item"><span class="legend-dot bg-orange"></span>Codex / Tasks</span>
+              <span class="meta-text">Drag nodes (saved automatically) · Click to inspect · Use ⚡ Wire Flow to chain agents.</span>
             </div>
           </div>
 
           <aside class="card node-inspector" id="node-inspector">
             <div class="inspector-head">
               <span class="pill pill-blue" id="insp-badge">HUB</span>
-              <h2 id="insp-title">Minnie Router</h2>
+              <h2 id="insp-title">Minnie Studio</h2>
             </div>
-            <p class="meta-text" id="insp-subtitle">Click any node on the map to inspect its live state and jump straight to actions.</p>
+            <p class="meta-text" id="insp-subtitle">Click any node on the patchbay to inspect status, edit its Studio Role, or run wired Flows.</p>
             <div class="inspector-stats" id="insp-stats"></div>
             <div class="inspector-actions" id="insp-actions"></div>
+            <div class="inspector-extra" id="insp-extra"></div>
           </aside>
         </div>
       </section>
@@ -149,11 +159,18 @@
 
       <!-- CHAT TAB -->
       <section class="panel" id="panel-chat" role="tabpanel" hidden>
-        <div class="chat-layout">
-          <aside class="sidebar">
+        <div class="chat-layout" id="chat-layout">
+          <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
+          <aside class="sidebar" id="chat-sidebar" aria-label="Saved conversations">
             <div class="sidebar-header">
               <h2>Conversations</h2>
-              <button class="btn btn-primary btn-sm" id="btn-new-chat" type="button">+ New</button>
+              <div class="button-row">
+                <button class="btn btn-primary btn-sm" id="btn-new-chat" type="button">+ New</button>
+                <button class="btn btn-secondary btn-sm mobile-only" id="btn-close-sidebar" type="button" aria-label="Close conversations drawer">✕</button>
+              </div>
+            </div>
+            <div class="sidebar-search">
+              <input id="conv-search" type="search" placeholder="Search chats…" aria-label="Search conversations" />
             </div>
             <div class="conversation-list" id="conversation-list">
               <p class="empty-hint">Loading saved chats…</p>
@@ -162,41 +179,77 @@
 
           <div class="chat-main">
             <div class="chat-header">
-              <div>
-                <h2 id="chat-title">New conversation</h2>
-                <span class="meta-text" id="chat-id-label">Not saved yet — send a message to start</span>
+              <div class="chat-header-left">
+                <button class="btn btn-secondary btn-sm mobile-only" id="btn-open-sidebar" type="button" aria-label="Open conversations">☰ Chats</button>
+                <div>
+                  <h2 id="chat-title">New conversation</h2>
+                  <span class="meta-text" id="chat-id-label">Not saved yet — send a message to start</span>
+                </div>
               </div>
-              <span class="pill pill-muted" id="overall-pill">Checking…</span>
+              <div class="chat-header-actions">
+                <button class="btn btn-secondary btn-sm" id="btn-rename-chat" type="button" hidden title="Rename conversation">✎ Rename</button>
+                <button class="btn btn-danger btn-sm" id="btn-delete-chat" type="button" hidden title="Delete conversation">🗑</button>
+                <span class="pill pill-muted" id="overall-pill">Checking…</span>
+              </div>
             </div>
 
             <div class="chat-messages" id="chat-messages" aria-live="polite">
               <div class="welcome-card">
-                <h3>Ready when you are</h3>
+                <h3>Multi-Agent Studio Ready</h3>
                 <p>
-                  Choose <strong>Pi</strong> for always-available local chat, <strong>PC</strong> when your Windows LM Studio link is up, or relay messages between both models. Every turn is saved locally in SQLite.
+                  Tap any <strong>Agent Chip</strong> below or type <code>@pi</code>, <code>@pc</code>, <code>@gemini</code>, <code>@agy</code>, or <code>@codex</code> at the start of a message. Stay in safe <strong>Think</strong> mode for brainstorming, or flip to <strong>Build</strong> to edit a sandboxed GitHub project on a safe <code>minnie/</code> branch.
                 </p>
               </div>
             </div>
 
             <form class="composer" id="chat-form">
-              <div class="composer-controls">
-                <label class="field-inline">
-                  <span>Route</span>
-                  <select id="chat-mode" aria-label="Message route">
-                    <option value="pi">Send to Pi (Ollama)</option>
-                    <option value="pc">Send to PC (LM Studio)</option>
-                    <option value="relay_pi_pc">Relay: Pi → PC</option>
-                    <option value="roundtrip_pi_pc">Round-trip: Pi → PC → Pi</option>
-                    <option value="relay_pc_pi">Relay: PC → Pi</option>
+              <div class="agent-chips-row" id="agent-chips-row" role="group" aria-label="Choose target agent"></div>
+
+              <div class="composer-toolbar">
+                <div class="mode-toggle" role="group" aria-label="Agent safety mode">
+                  <button class="mode-btn is-active" type="button" id="btn-mode-think" data-mode="think">Think (Read-Only)</button>
+                  <button class="mode-btn" type="button" id="btn-mode-build" data-mode="build">Build (Edit Repo)</button>
+                </div>
+
+                <label class="field-inline" id="project-picker-wrap" hidden>
+                  <span>Project</span>
+                  <select id="chat-project" aria-label="Sandboxed GitHub project">
+                    <option value="">Select project…</option>
                   </select>
                 </label>
-                <span class="meta-text" id="chat-status-note">Direct PC requests never silently reroute to Pi.</span>
+
+                <label class="field-inline" id="relay-picker-wrap" hidden>
+                  <span>Relay to</span>
+                  <select id="chat-relay-target" aria-label="Relay target agent"></select>
+                  <label class="checkbox-row compact-check">
+                    <input id="chat-roundtrip" type="checkbox" />
+                    <span>Round-trip</span>
+                  </label>
+                </label>
+
+                <div class="attach-controls">
+                  <button class="btn btn-secondary btn-sm" id="btn-attach-note" type="button">📎 Obsidian Note</button>
+                  <span class="pill pill-purple" id="attached-note-pill" hidden>
+                    <span id="attached-note-label"></span>
+                    <button class="pill-x" id="btn-clear-note" type="button" aria-label="Remove attached note">×</button>
+                  </span>
+                </div>
               </div>
+
+              <div class="note-picker-popover" id="note-picker-popover" hidden>
+                <input id="note-picker-filter" type="search" placeholder="Filter vault notes…" aria-label="Filter Obsidian notes" />
+                <div class="note-picker-list" id="note-picker-list"></div>
+              </div>
+
+              <div class="composer-status-line">
+                <span class="meta-text" id="chat-status-note">Think mode is read-only. Direct requests never silently reroute.</span>
+              </div>
+
               <div class="composer-input-row">
                 <textarea
                   id="chat-input"
                   rows="2"
-                  placeholder="Ask Minnie anything… (Enter to send, Shift+Enter for new line)"
+                  placeholder="Ask your selected agent or type @agy / @codex / @gemini… (Enter to send, Shift+Enter for new line)"
                   required
                 ></textarea>
                 <button class="btn btn-primary" id="btn-send" type="submit">Send</button>
