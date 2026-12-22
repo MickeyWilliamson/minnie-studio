@@ -92,6 +92,20 @@
 
   function extractQuotaPercent(quota) {
     if (!quota || typeof quota !== "object") return null;
+    // Live agy usage --json format: command.data.groups[].buckets[].remaining_fraction
+    const groups = quota.command && quota.command.data && quota.command.data.groups;
+    if (Array.isArray(groups) && groups.length) {
+      const primaryGroup =
+        groups.find((g) => g && /gemini/i.test(String(g.name || ""))) || groups[0];
+      const buckets = primaryGroup && primaryGroup.buckets;
+      if (Array.isArray(buckets) && buckets.length) {
+        const b5h = buckets.find((b) => b && (b.window === "5h" || /5h/i.test(String(b.id || ""))));
+        const pick = b5h || buckets[0];
+        if (pick && typeof pick.remaining_fraction === "number") {
+          return Math.max(0, Math.min(100, Math.round(pick.remaining_fraction * 100)));
+        }
+      }
+    }
     for (const key of ["fiveHour", "five_hour", "session", "primary"]) {
       const bucket = quota[key];
       if (bucket && typeof bucket === "object") {
@@ -106,6 +120,20 @@
       if (typeof quota[pKey] === "number") {
         return Math.max(0, Math.min(100, Math.round(quota[pKey])));
       }
+    }
+    return null;
+  }
+
+  function extractWeeklyQuotaPercent(quota) {
+    const groups = quota && quota.command && quota.command.data && quota.command.data.groups;
+    if (!Array.isArray(groups) || !groups.length) return null;
+    const primaryGroup =
+      groups.find((g) => g && /gemini/i.test(String(g.name || ""))) || groups[0];
+    const buckets = primaryGroup && primaryGroup.buckets;
+    if (!Array.isArray(buckets)) return null;
+    const bw = buckets.find((b) => b && (b.window === "weekly" || /weekly/i.test(String(b.id || ""))));
+    if (bw && typeof bw.remaining_fraction === "number") {
+      return Math.max(0, Math.min(100, Math.round(bw.remaining_fraction * 100)));
     }
     return null;
   }
@@ -783,10 +811,17 @@
 
     // Live quota bar when present (e.g. Antigravity)
     if (agent.quotaPct !== null) {
+      const weeklyPct = extractWeeklyQuotaPercent(agent.quota);
       const qBox = el("div", "t-quota-box");
       const qRow = el("div", "t-quota-row");
-      qRow.appendChild(el("span", null, "Subscription Energy"));
-      qRow.appendChild(el("span", null, `${agent.quotaPct}% remaining`));
+      qRow.appendChild(el("span", null, "Subscription Energy (5h)"));
+      qRow.appendChild(
+        el(
+          "span",
+          null,
+          weeklyPct !== null ? `${agent.quotaPct}% · Weekly ${weeklyPct}%` : `${agent.quotaPct}% remaining`
+        )
+      );
       qBox.appendChild(qRow);
       const track = el("div", "t-quota-track");
       const fill = el("div", "t-quota-fill");
