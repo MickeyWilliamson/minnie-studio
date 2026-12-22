@@ -87,6 +87,10 @@ class Phase2WebAppTests(unittest.TestCase):
             self.assertIn("/static/app.js", html)
             self.assertIn("/static/terrarium.js", html)
             self.assertIn("panel-terrarium", html)
+            self.assertIn("btn-wire-flow", html)
+            self.assertIn("agent-chips-row", html)
+            self.assertIn("btn-mode-build", html)
+            self.assertIn("btn-attach-note", html)
 
         with self.opener.open(f"http://127.0.0.1:{self.port}/static/styles.css", timeout=3) as resp:
             self.assertEqual(resp.status, 200)

@@ -1,6 +1,26 @@
 # Project Minnie - Handoff
-Date: 2026-12-21
-## Read this first: what you need to know
+Date: 2026-12-21 (Updated: Current Studio State)
+
+## Current Studio Status (Read First)
+- **Always-on Pi Deployment (Verified):** Running at `/home/harrytortus/minnie-studio` via `minnie-studio.service` (systemd user service + linger) and Tailscale Serve at `https://harrytortus-pi.tail6fd92f.ts.net/` (survived a real Pi reboot). Older backup at `/home/harrytortus/MinnieBot` remains untouched.
+- **Zero-Dependency Backend (Python 3.11 stdlib, loopback `127.0.0.1:8787`):**
+  - SQLite WAL (`data/minnie.db`) for conversations, hybrid memory (`approved`/`proposed`/`archived`), durable task queue (per-agent routing + `waiting_for_pc`), saved Patchbay Flows, and customizable Studio Roster profiles.
+  - Obsidian vault connector (`/opt/obsidian-vault`: read-only whole vault, write-only inside `Minnie/`, synced to phone via Syncthing).
+  - **Phase 1 Multi-Agent Engine:** Supports `pi` (Ollama local), `pc` (optional Windows LM Studio via Tailscale HTTPS — never silently rerouted), `gemini` (free-tier Gemini Light Chat via `GEMINI_API_KEY` env var), `agy` (Antigravity CLI on Google AI Pro with live `agy usage --json` quota telemetry), and `codex` (OpenAI Codex CLI on \$20 ChatGPT Plus).
+  - **Two Safety Modes:** Default `think` mode is read-only & quota-frugal; opt-in `build` mode works only inside a configured `projects.root_dir` on safe `minnie/<slug>` git branches with a diff summary and one-tap Push (hard-blocks pushing to `main`/`master`).
+- **Dual-World UI (`minnie_router/web/`):**
+  - **Primal Memphis Studio:** Bright 80s Memphis UI with interactive **Visual Patchbay Node Map** (dynamic agents, saved drag positions, live pulses, reusable wired Flows), **Multi-Agent Studio Chat** (Agent Chips + `@mentions`, Think/Build toggle, Obsidian note & Project pickers, search/rename/delete, mobile drawer), Memory, Tasks, and Obsidian tabs.
+  - **Living Glass Terrarium (`Phase 2`):** Earthy botanical glass habitat juxtaposed against Primal Memphis with animated agent creatures, memory mushrooms, task seed pods, Obsidian crystal, lighting/mist/motion controls, and a calm earthy interactive drawer.
+- **Git Workflow Preference:** Always build new updates on a feature branch and open a **GitHub Pull Request** against `main` for review/merge. Never commit `data/` or secrets.
+- **Safe Pi Update Command (after merging a PR to `main`):**
+  ```bash
+  cd ~/minnie-studio && git fetch origin main && git reset --mixed origin/main && git checkout -- minnie_router tests config.pi.example.json minnie.py .gitignore README.md && systemctl --user restart minnie-studio.service
+  ```
+- **Remaining Next Milestone (Phase 4):** One-time SSH setup on the Pi to install & sign into `agy` (Google AI Pro) and `codex` (ChatGPT Plus), optionally add `GEMINI_API_KEY` in a `chmod 600` systemd `EnvironmentFile`, and clone desired GitHub repos into `/home/harrytortus/minnie-projects/`.
+
+---
+
+## Historical Prototype Notes (Chronological Archive)
 - Minnie is an early local-AI prototype, not a finished always-on assistant. It currently uses a text terminal, not a visual app. Saved chats work, but the planned long-term memory and task queue are not built yet.
 - The Raspberry Pi can run a small model locally through Ollama. The Windows PC can optionally supply a larger model through LM Studio. A temporary SSH tunnel is the link between the two machines; it is not an automatic startup service.
 - The newer recovery code was tested in an isolated Pi folder (`/home/harrytortus/minnie-recovery-test-20261221`) and in the Windows workspace (`C:\Users\USER\Documents\Minnie-local-messenger`). The stable Pi copy (`/home/harrytortus/MinnieBot/local-messenger`) was not replaced. Keep both copies and existing chat data intact.
