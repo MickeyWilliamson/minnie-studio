@@ -883,6 +883,14 @@
             )
           );
           const row = el("div", "button-row");
+          const previews = Array.isArray(repo.preview_files) ? repo.preview_files : [];
+          for (const htmlFile of previews.slice(0, 3)) {
+            const prevLink = el("a", "btn btn-green btn-sm", `👁 Preview ${htmlFile} ↗`);
+            prevLink.href = `/preview/${encodeURIComponent(repo.name)}/${htmlFile.split("/").map(encodeURIComponent).join("/")}`;
+            prevLink.target = "_blank";
+            prevLink.rel = "noopener noreferrer";
+            row.appendChild(prevLink);
+          }
           if (repo.is_safe_branch) {
             const pushBtn = el("button", "btn btn-orange btn-sm", "⬆ Push Branch");
             pushBtn.type = "button";
@@ -901,6 +909,13 @@
               }
             });
             row.appendChild(pushBtn);
+            if (repo.pr_url) {
+              const prLink = el("a", "btn btn-primary btn-sm", "Open PR ↗");
+              prLink.href = repo.pr_url;
+              prLink.target = "_blank";
+              prLink.rel = "noopener noreferrer";
+              row.appendChild(prLink);
+            }
           }
           item.appendChild(row);
           card.appendChild(item);
@@ -1461,6 +1476,28 @@
     left.appendChild(el("span", "pill pill-blue", `branch: ${summary.branch}`));
     head.appendChild(left);
 
+    const actionsRight = el("div", "button-row");
+    const previews = Array.isArray(summary.preview_files) ? summary.preview_files : [];
+    if (previews.length) {
+      const firstHtml = previews[0];
+      const prevLink = el("a", "btn btn-green btn-sm", `👁 Preview ${firstHtml} ↗`);
+      prevLink.href = `/preview/${encodeURIComponent(summary.project)}/${firstHtml.split("/").map(encodeURIComponent).join("/")}`;
+      prevLink.target = "_blank";
+      prevLink.rel = "noopener noreferrer";
+      actionsRight.appendChild(prevLink);
+    }
+
+    const prLinkSlot = el("span", "button-row");
+    const attachPrLink = (url) => {
+      if (!url) return;
+      prLinkSlot.replaceChildren();
+      const prLink = el("a", "btn btn-primary btn-sm", "Open PR on GitHub ↗");
+      prLink.href = url;
+      prLink.target = "_blank";
+      prLink.rel = "noopener noreferrer";
+      prLinkSlot.appendChild(prLink);
+    };
+
     if (summary.can_push) {
       const pushBtn = el("button", "btn btn-orange btn-sm", "⬆ Push Branch to GitHub");
       pushBtn.type = "button";
@@ -1474,6 +1511,7 @@
         if (res.ok) {
           showToast(`Pushed ${res.data.branch} (${res.data.commit})`);
           pushBtn.textContent = "✓ Pushed";
+          attachPrLink(res.data.pr_url || summary.pr_url);
           await refreshAllOverview(true);
         } else {
           showToast(res.data.error || "Push failed");
@@ -1481,8 +1519,10 @@
           pushBtn.textContent = "⬆ Push Branch to GitHub";
         }
       });
-      head.appendChild(pushBtn);
+      actionsRight.appendChild(pushBtn);
     }
+    actionsRight.appendChild(prLinkSlot);
+    head.appendChild(actionsRight);
     card.appendChild(head);
 
     if (summary.files && summary.files.length) {
@@ -1495,8 +1535,8 @@
       card.appendChild(el("p", "meta-text", "No working tree file changes detected."));
     }
 
-    if (summary.stat || summary.diff_preview) {
-      card.appendChild(el("pre", "diff-pre", summary.stat || summary.diff_preview));
+    if (summary.diff_preview || summary.stat) {
+      card.appendChild(el("pre", "diff-pre", summary.diff_preview || summary.stat));
     }
     box.appendChild(card);
   }

@@ -7,12 +7,42 @@ import re
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote
 
 from .config import ProjectsConfig
 
 
 SAFE_PROJECT_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$")
 PROTECTED_BRANCHES = {"main", "master", "production", "prod"}
+GITHUB_SSH_RE = re.compile(r"^git@github\.com:([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+?)(?:\.git)?$")
+GITHUB_HTTPS_RE = re.compile(r"^https://github\.com/([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+?)(?:\.git)?/?$")
+
+PREVIEW_MIME_TYPES: Dict[str, str] = {
+    ".html": "text/html; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".ico": "image/x-icon",
+    ".json": "application/json; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".woff2": "font/woff2",
+    ".woff": "font/woff",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+}
+
+TEXT_PREVIEW_EXTS = {
+    ".html", ".htm", ".css", ".js", ".mjs", ".ts", ".json",
+    ".md", ".txt", ".py", ".svg", ".yaml", ".yml",
+}
 
 
 class ProjectError(RuntimeError):
@@ -116,6 +146,76 @@ class ProjectWorkspaceManager:
         # Scrub any embedded userinfo credentials before returning to UI.
         return re.sub(r"://[^/@]+@", "://", url)
 
+    def _github_repo_slug(self, remote_url: str) -> Optional[str]:
+        url = (remote_url or "").strip()
+        m_ssh = GITHUB_SSH_RE.match(url)
+        if m_ssh:
+            return m_ssh.group(1)
+        m_https = GITHUB_HTTPS_RE.match(url)
+        if m_https:
+            return m_https.group(1)
+        return None
+
+    def github_pr_url(self, repo_path: Path, branch: str) -> Optional[str]:
+        if not branch or branch.lower() in PROTECTED_BRANCHES or branch == "HEAD":
+            return None
+        slug = self._github_repo_slug(self._remote_url(repo_path))
+        if not slug:
+            return None
+        return f"https://github.com/{slug}/compare/{quote(branch, safe='/._-')}?expand=1"
+
+    def list_html_entries(self, repo_path: Path, max_items: int = 20) -> List[str]:
+        """Find previewable HTML entry files inside a sandboxed repo (index.html prioritized)."""
+        found: List[str] = []
+        skip_dirs = {".git", "node_modules", "__pycache__", ".venv", "venv"}
+        for root_str, dirnames, filenames in os.walk(repo_path):
+            dirnames[:] = [d for d in sorted(dirnames) if d not in skip_dirs and not d.startswith(".")]
+            for fname in sorted(filenames):
+                if fname.startswith("."):
+                    continue
+                low = fname.lower()
+                if low.endswith(".html") or low.endswith(".htm"):
+                    rel = (Path(root_str) / fname).relative_to(repo_path).as_posix()
+                    found.append(rel)
+                    if len(found) >= max_items:
+                        break
+            if len(found) >= max_items:
+                break
+        found.sort(key=lambda p: (0 if p.lower() == "index.html" else 1, p.count("/"), p.lower()))
+        return found
+
+    def resolve_preview_file(self, project_name: str, rel_path: str = "") -> Tuple[Path, str]:
+        """Strictly resolve a whitelisted static web asset inside a sandboxed project for live preview."""
+        repo_path = self.resolve_project_path(project_name)
+        clean = (rel_path or "").strip().lstrip("/")
+        if not clean:
+            entries = self.list_html_entries(repo_path, max_items=1)
+            clean = entries[0] if entries else "index.html"
+
+        parts = Path(clean).parts
+        if (
+            not parts
+            or Path(clean).is_absolute()
+            or ".." in parts
+            or any(part.startswith(".") for part in parts)
+        ):
+            raise ProjectError("Invalid preview file path.")
+
+        candidate = (repo_path / clean).resolve()
+        try:
+            candidate.relative_to(repo_path)
+        except ValueError as exc:
+            raise ProjectError("Preview path escapes project sandbox.") from exc
+
+        if not candidate.is_file():
+            raise ProjectError(f"Preview file {clean!r} not found in {project_name!r}.")
+
+        content_type = PREVIEW_MIME_TYPES.get(candidate.suffix.lower())
+        if not content_type:
+            raise ProjectError(f"File type {candidate.suffix!r} is not allowed for static preview.")
+
+        return candidate, content_type
+
     def _status_files(self, repo_path: Path) -> List[Dict[str, str]]:
         rc, out, _ = self._run_git(repo_path, ["status", "--porcelain"])
         if rc != 0:
@@ -162,14 +262,18 @@ class ProjectWorkspaceManager:
                 continue
             branch = self._current_branch(entry)
             files = self._status_files(entry)
+            remote = self._remote_url(entry)
+            is_safe = branch.startswith(f"{self.branch_prefix}/")
             items.append(
                 {
                     "name": entry.name,
                     "branch": branch,
                     "dirty": len(files) > 0,
                     "changed_count": len(files),
-                    "remote_url": self._remote_url(entry),
-                    "is_safe_branch": branch.startswith(f"{self.branch_prefix}/"),
+                    "remote_url": remote,
+                    "pr_url": self.github_pr_url(entry, branch) if is_safe else None,
+                    "preview_files": self.list_html_entries(entry),
+                    "is_safe_branch": is_safe,
                     "is_protected_branch": branch.lower() in PROTECTED_BRANCHES,
                 }
             )
@@ -215,8 +319,35 @@ class ProjectWorkspaceManager:
         files = self._status_files(repo_path)
         _, stat_out, _ = self._run_git(repo_path, ["diff", "--stat"])
         _, diff_out, _ = self._run_git(repo_path, ["diff"])
-        preview = diff_out[:max_preview_chars]
-        truncated = len(diff_out) > max_preview_chars
+
+        # Include clean snippet previews for brand-new untracked text files (e.g. [??] index.html)
+        new_file_blocks: List[str] = []
+        for f in files:
+            if f["status"] not in {"??", "A"} or len(new_file_blocks) >= 3:
+                continue
+            rel = f["path"].strip().strip('"')
+            cand = (repo_path / rel).resolve()
+            try:
+                cand.relative_to(repo_path)
+            except ValueError:
+                continue
+            if cand.is_file() and cand.suffix.lower() in TEXT_PREVIEW_EXTS:
+                try:
+                    raw_text = cand.read_text(encoding="utf-8", errors="replace")
+                    snippet = raw_text[:3500]
+                    if len(raw_text) > 3500:
+                        snippet += "\n... (truncated)"
+                    new_file_blocks.append(f"--- NEW FILE: {rel} ---\n{snippet}")
+                except OSError:
+                    continue
+
+        combined = diff_out.strip()
+        if new_file_blocks:
+            extra_block = "\n\n".join(new_file_blocks)
+            combined = f"{combined}\n\n{extra_block}" if combined else extra_block
+
+        preview = combined[:max_preview_chars]
+        truncated = len(combined) > max_preview_chars
         is_safe = branch.startswith(f"{self.branch_prefix}/") and branch.lower() not in PROTECTED_BRANCHES
         return {
             "project": project_name,
@@ -228,6 +359,8 @@ class ProjectWorkspaceManager:
             "diff_preview": preview,
             "truncated": truncated,
             "can_push": is_safe,
+            "pr_url": self.github_pr_url(repo_path, branch) if is_safe else None,
+            "preview_files": self.list_html_entries(repo_path),
             "remote_url": self._remote_url(repo_path),
         }
 
@@ -275,5 +408,6 @@ class ProjectWorkspaceManager:
             "committed": committed,
             "pushed": True,
             "commit": rev_out.strip(),
+            "pr_url": self.github_pr_url(repo_path, branch),
             "output": (out_push + "\n" + err_push).strip(),
         }

@@ -244,6 +244,11 @@ code {
   padding: 8px 14px;
   font: inherit;
   font-weight: 800;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   cursor: pointer;
   box-shadow: 3px 3px 0 var(--obsidian-deep);
   transition: transform 0.1s ease, box-shadow 0.1s ease, background 0.12s ease;

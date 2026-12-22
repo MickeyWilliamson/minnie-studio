@@ -105,7 +105,8 @@ def create_server(
 
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
-            path = parsed.path.rstrip("/") or "/"
+            raw_path = parsed.path
+            path = raw_path.rstrip("/") or "/"
             query = parse_qs(parsed.query)
 
             if path == "/" or path == "/index.html":
@@ -114,6 +115,37 @@ def create_server(
 
             if path.startswith("/static/"):
                 self._send_static(path[len("/static/") :])
+                return
+
+            if raw_path.startswith("/preview/"):
+                rest = raw_path[len("/preview/") :]
+                if "/" not in rest:
+                    # Redirect /preview/<project> -> /preview/<project>/ so relative assets resolve cleanly
+                    proj_only = unquote(rest).strip()
+                    if not proj_only:
+                        self._send_json(404, {"error": "Preview project not specified"})
+                        return
+                    self.send_response(302)
+                    self.send_header("Location", f"/preview/{rest}/")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                proj_seg, rel_seg = rest.split("/", 1)
+                proj_name = unquote(proj_seg)
+                rel_path = unquote(rel_seg)
+                try:
+                    file_path, content_type = router.projects.resolve_preview_file(proj_name, rel_path)
+                    data = file_path.read_bytes()
+                except (ProjectError, OSError) as exc:
+                    self._send_json(404, {"error": str(exc)})
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(data)
                 return
 
             if path == "/health":
