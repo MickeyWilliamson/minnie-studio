@@ -114,6 +114,20 @@
 
   function extractQuotaPercent(quota) {
     if (!quota || typeof quota !== "object") return null;
+    // Live agy usage --json format: command.data.groups[].buckets[].remaining_fraction
+    const groups = quota.command && quota.command.data && quota.command.data.groups;
+    if (Array.isArray(groups) && groups.length) {
+      const primaryGroup =
+        groups.find((g) => g && /gemini/i.test(String(g.name || ""))) || groups[0];
+      const buckets = primaryGroup && primaryGroup.buckets;
+      if (Array.isArray(buckets) && buckets.length) {
+        const b5h = buckets.find((b) => b && (b.window === "5h" || /5h/i.test(String(b.id || ""))));
+        const pick = b5h || buckets[0];
+        if (pick && typeof pick.remaining_fraction === "number") {
+          return Math.max(0, Math.min(100, Math.round(pick.remaining_fraction * 100)));
+        }
+      }
+    }
     for (const key of ["fiveHour", "five_hour", "session", "primary"]) {
       const bucket = quota[key];
       if (bucket && typeof bucket === "object") {
