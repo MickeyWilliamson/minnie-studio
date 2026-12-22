@@ -396,15 +396,27 @@ class _BaseCliAgentClient:
         timeout: float,
         cwd: Optional[Path] = None,
     ) -> subprocess.CompletedProcess[str]:
+        child_env = os.environ.copy()
+        child_env["LANG"] = "C.UTF-8"
+        child_env["LC_ALL"] = "C.UTF-8"
+        child_env["PYTHONUTF8"] = "1"
+        # On POSIX hosts with a non-UTF-8 locale (e.g. en_US / iso8859-1), passing raw UTF-8
+        # bytes for argv bypasses sys.getfilesystemencoding() so smart quotes/emojis never fail.
+        exec_args: Any = (
+            [a.encode("utf-8") if isinstance(a, str) else a for a in args]
+            if os.name == "posix"
+            else args
+        )
         try:
             return subprocess.run(
-                args,
+                exec_args,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
                 timeout=timeout,
                 cwd=str(cwd) if cwd is not None else None,
+                env=child_env,
                 shell=False,
             )
         except FileNotFoundError as exc:

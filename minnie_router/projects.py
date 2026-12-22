@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -72,15 +73,25 @@ class ProjectWorkspaceManager:
         *,
         timeout: float = 15.0,
     ) -> Tuple[int, str, str]:
+        child_env = os.environ.copy()
+        child_env["LANG"] = "C.UTF-8"
+        child_env["LC_ALL"] = "C.UTF-8"
+        raw_args = ["git", *args]
+        exec_args: Any = (
+            [a.encode("utf-8") if isinstance(a, str) else a for a in raw_args]
+            if os.name == "posix"
+            else raw_args
+        )
         try:
             proc = subprocess.run(
-                ["git", *args],
+                exec_args,
                 cwd=str(repo_path),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
                 timeout=timeout,
+                env=child_env,
                 shell=False,
             )
             return proc.returncode, proc.stdout, proc.stderr
