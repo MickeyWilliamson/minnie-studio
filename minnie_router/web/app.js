@@ -201,6 +201,11 @@
       const h = eps[item.endpoint] || {};
       const act = activeMap[item.endpoint] || null;
       const quota = h.quota || item.quota || quotaMap[item.endpoint] || null;
+      const usageSummary = h.usage_summary || item.usage_summary || null;
+      const fiveHrPct =
+        usageSummary && typeof usageSummary.five_hour_pct === "number"
+          ? usageSummary.five_hour_pct
+          : extractQuotaPercent(quota);
       return {
         ...item,
         ok: Boolean(h.ok),
@@ -212,7 +217,8 @@
         active: act,
         working: Boolean(act),
         quota,
-        quotaPct: extractQuotaPercent(quota),
+        quotaPct: fiveHrPct,
+        usageSummary,
       };
     });
   }
@@ -468,7 +474,10 @@
     ];
 
     for (const agent of agents) {
-      const quotaSuffix = agent.quotaPct !== null ? ` · ${agent.quotaPct}%` : "";
+      const us = agent.usageSummary;
+      const usageLine = us ? us.badge_short : agent.quotaPct !== null ? `5h ${agent.quotaPct}%` : "";
+      const resetHint5h = us && us.five_hour_reset ? ` (resets ${formatTime(us.five_hour_reset)})` : "";
+      const resetHintWk = us && us.weekly_reset ? ` (resets ${formatTime(us.weekly_reset)})` : "";
       specs.push({
         id: agent.endpoint,
         kind: "agent",
@@ -482,8 +491,9 @@
         pillClass: pillClassForEndpoint(agent.endpoint, agent.ok, agent.optional),
         title: agent.role_name,
         sub: agent.ok
-          ? `${agent.resolved_model}${quotaSuffix}`
+          ? `${agent.resolved_model}`
           : `${agent.provider} · offline`,
+        usageLine,
         online: agent.ok,
         working: agent.working,
         edgeColor: edgeColorForEndpoint(agent.endpoint, agent.ok),
@@ -492,7 +502,12 @@
           ["State", agent.working ? agent.active.status : agent.ok ? "Online" : agent.optional ? "Offline (Optional)" : "Offline"],
           ["Model", agent.resolved_model || "auto"],
           ["Modes", agent.supports_build ? "Think + Build" : "Think only"],
-          ...(agent.quotaPct !== null ? [["Subscription Quota", `${agent.quotaPct}% left`]] : []),
+          ...(us
+            ? [
+                ["5-Hour Window", `${us.five_hour_label}${resetHint5h}`],
+                ["Weekly (7d) Window", `${us.weekly_label}${resetHintWk}`],
+              ]
+            : []),
           ...(agent.ok && agent.latency_ms !== undefined ? [["Latency", `${agent.latency_ms} ms`]] : []),
         ],
         actions: [
@@ -787,6 +802,37 @@
     if (spec.kind === "hub") {
       renderSavedFlowsInto(extra);
     } else if (spec.kind === "agent" && spec.agent) {
+      const us = spec.agent.usageSummary;
+      if (us) {
+        const uCard = el("div", "insp-card quota-bars-card");
+        uCard.appendChild(el("h3", null, "Quota & Usage Windows"));
+        const addBar = (label, pct, resetIso) => {
+          const item = el("div", "quota-bar-item");
+          const head = el("div", "quota-bar-head");
+          head.appendChild(el("span", null, label));
+          head.appendChild(
+            el("span", null, `${pct}% left${resetIso ? ` · resets ${formatTime(resetIso)}` : ""}`)
+          );
+          item.appendChild(head);
+          const track = el("div", "quota-bar-track");
+          const fill = el("div", `quota-bar-fill${pct <= 20 ? " is-low" : pct <= 45 ? " is-warn" : ""}`);
+          fill.style.width = `${pct}%`;
+          track.appendChild(fill);
+          item.appendChild(track);
+          uCard.appendChild(item);
+        };
+        if (typeof us.five_hour_pct === "number") {
+          addBar("5-Hour Rolling Limit", us.five_hour_pct, us.five_hour_reset);
+        }
+        if (typeof us.weekly_pct === "number") {
+          addBar("Weekly Limit", us.weekly_pct, us.weekly_reset);
+        }
+        if (us.note) {
+          uCard.appendChild(el("p", "meta-text", us.note));
+        }
+        extra.appendChild(uCard);
+      }
+
       const card = el("div", "insp-card");
       card.appendChild(el("h3", null, "Studio Role"));
       const form = el("form", "stack-form");
@@ -949,6 +995,9 @@
       const body = el("div", "node-body");
       body.appendChild(el("div", "node-title", spec.title));
       body.appendChild(el("div", "node-sub", spec.sub));
+      if (spec.usageLine) {
+        body.appendChild(el("div", "node-usage", spec.usageLine));
+      }
       card.appendChild(body);
 
       card.addEventListener("pointerdown", (ev) => {
@@ -1154,13 +1203,19 @@
       const chip = el("button", `agent-chip${selected ? " is-selected" : ""}`);
       chip.type = "button";
       chip.setAttribute("aria-pressed", selected ? "true" : "false");
+      const us = agent.usageSummary;
+      if (us) {
+        chip.title = `${agent.label}\n5-Hour: ${us.five_hour_label}\nWeekly: ${us.weekly_label}`;
+      }
       const dot = el("span", "dot");
       dot.style.background = agent.working ? "#FF8A00" : agent.ok ? "#22E57A" : "#6E788C";
       chip.appendChild(dot);
       chip.appendChild(el("span", null, agent.role_name));
       chip.appendChild(el("span", "chip-handle", `@${agent.endpoint}`));
-      if (agent.quotaPct !== null) {
-        chip.appendChild(el("span", "chip-quota", `${agent.quotaPct}%`));
+      if (us && us.chip_badge) {
+        chip.appendChild(el("span", "chip-quota", us.chip_badge));
+      } else if (agent.quotaPct !== null) {
+        chip.appendChild(el("span", "chip-quota", `5h ${agent.quotaPct}%`));
       }
       chip.addEventListener("click", () => selectChatTarget(agent.endpoint));
       row.appendChild(chip);

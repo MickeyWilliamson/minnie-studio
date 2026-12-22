@@ -104,6 +104,191 @@ class MinnieRouter:
                 return None
         return None
 
+    def _local_usage_map(self) -> Dict[str, Dict[str, Dict[str, int]]]:
+        fn = getattr(self.store, "usage_stats_by_endpoint", None)
+        if callable(fn):
+            try:
+                return fn()
+            except Exception:
+                return {}
+        return {}
+
+    @staticmethod
+    def _format_tokens_short(tokens: int) -> str:
+        if tokens >= 1_000_000:
+            return f"{tokens / 1_000_000:.1f}M tok"
+        if tokens >= 1_000:
+            return f"{tokens / 1_000:.1f}k tok"
+        if tokens > 0:
+            return f"{tokens} tok"
+        return ""
+
+    @staticmethod
+    def _parse_provider_quota_buckets(
+        quota: Optional[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """Extract normalized 5-hour and weekly percentages + reset times from provider telemetry."""
+        out: Dict[str, Any] = {
+            "five_hour_pct": None,
+            "five_hour_reset": None,
+            "weekly_pct": None,
+            "weekly_reset": None,
+        }
+        if not isinstance(quota, dict):
+            return out
+
+        # Live agy usage --json format: command.data.groups[].buckets[].remaining_fraction
+        cmd = quota.get("command")
+        data = cmd.get("data") if isinstance(cmd, dict) else None
+        groups = data.get("groups") if isinstance(data, dict) else None
+        if isinstance(groups, list) and groups:
+            primary = next(
+                (g for g in groups if isinstance(g, dict) and "gemini" in str(g.get("name", "")).lower()),
+                groups[0] if isinstance(groups[0], dict) else None,
+            )
+            buckets = primary.get("buckets") if isinstance(primary, dict) else None
+            if isinstance(buckets, list):
+                for b in buckets:
+                    if not isinstance(b, dict):
+                        continue
+                    frac = b.get("remaining_fraction")
+                    if not isinstance(frac, (int, float)):
+                        continue
+                    pct = max(0, min(100, int(round(float(frac) * 100))))
+                    win = str(b.get("window") or "").lower()
+                    bid = str(b.get("id") or "").lower()
+                    reset_t = b.get("reset_time")
+                    if win == "5h" or "5h" in bid:
+                        out["five_hour_pct"] = pct
+                        out["five_hour_reset"] = reset_t
+                    elif win == "weekly" or "weekly" in bid:
+                        out["weekly_pct"] = pct
+                        out["weekly_reset"] = reset_t
+
+        # Legacy/mock fallback format: {"fiveHour": {"remainingPercent": 82}, "weekly": {"remainingPercent": 91}}
+        if out["five_hour_pct"] is None:
+            for k in ("fiveHour", "five_hour", "session"):
+                b = quota.get(k)
+                if isinstance(b, dict):
+                    for pk in ("remainingPercent", "remaining_percent", "percentRemaining"):
+                        val = b.get(pk)
+                        if isinstance(val, (int, float)):
+                            out["five_hour_pct"] = max(0, min(100, int(round(float(val)))))
+                            out["five_hour_reset"] = b.get("resetTime") or b.get("reset_time")
+                            break
+        if out["weekly_pct"] is None:
+            b = quota.get("weekly")
+            if isinstance(b, dict):
+                for pk in ("remainingPercent", "remaining_percent", "percentRemaining"):
+                    val = b.get(pk)
+                    if isinstance(val, (int, float)):
+                        out["weekly_pct"] = max(0, min(100, int(round(float(val)))))
+                        out["weekly_reset"] = b.get("resetTime") or b.get("reset_time")
+                        break
+        return out
+
+    def _build_usage_summary(
+        self,
+        ep: EndpointConfig,
+        quota: Optional[Dict[str, Any]],
+        local_map: Dict[str, Dict[str, Dict[str, int]]],
+    ) -> Dict[str, Any]:
+        loc = local_map.get(
+            ep.name,
+            {
+                "window_5h": {"turns": 0, "tokens": 0},
+                "window_7d": {"turns": 0, "tokens": 0},
+            },
+        )
+        t5 = int(loc["window_5h"]["turns"])
+        k5 = int(loc["window_5h"]["tokens"])
+        t7 = int(loc["window_7d"]["turns"])
+        k7 = int(loc["window_7d"]["tokens"])
+
+        def _fmt_local(turns: int, toks: int) -> str:
+            tok_str = self._format_tokens_short(toks)
+            base = f"{turns} turn" if turns == 1 else f"{turns} turns"
+            return f"{base} ({tok_str})" if tok_str else base
+
+        if ep.provider in {"ollama", "openai_compat"}:
+            return {
+                "tier": "local_free",
+                "badge_short": "∞ Free Local",
+                "chip_badge": "∞",
+                "five_hour_pct": None,
+                "weekly_pct": None,
+                "five_hour_reset": None,
+                "weekly_reset": None,
+                "five_hour_label": f"∞ Unlimited · {_fmt_local(t5, k5)}",
+                "weekly_label": f"∞ Unlimited · {_fmt_local(t7, k7)}",
+                "local_5h": loc["window_5h"],
+                "local_7d": loc["window_7d"],
+                "note": "Runs locally on your own hardware — zero subscription quota.",
+            }
+
+        if ep.provider == "agy_cli":
+            parsed = self._parse_provider_quota_buckets(quota)
+            p5 = parsed["five_hour_pct"]
+            pw = parsed["weekly_pct"]
+            if p5 is not None and pw is not None:
+                badge = f"5h {p5}% · Wk {pw}%"
+                chip = f"5h {p5}%·Wk {pw}%"
+            elif p5 is not None:
+                badge = f"5h {p5}% left"
+                chip = f"5h {p5}%"
+            elif pw is not None:
+                badge = f"Wk {pw}% left"
+                chip = f"Wk {pw}%"
+            else:
+                badge = f"5h {t5}t · Wk {t7}t"
+                chip = f"5h {t5}t"
+            return {
+                "tier": "subscription_quota",
+                "badge_short": badge,
+                "chip_badge": chip,
+                "five_hour_pct": p5,
+                "weekly_pct": pw,
+                "five_hour_reset": parsed["five_hour_reset"],
+                "weekly_reset": parsed["weekly_reset"],
+                "five_hour_label": f"{p5}% left" if p5 is not None else _fmt_local(t5, k5),
+                "weekly_label": f"{pw}% left" if pw is not None else _fmt_local(t7, k7),
+                "local_5h": loc["window_5h"],
+                "local_7d": loc["window_7d"],
+                "note": "Live Google AI Pro subscription limits reported by agy CLI.",
+            }
+
+        if ep.provider == "codex_cli":
+            return {
+                "tier": "subscription_tracked",
+                "badge_short": f"Plus · 5h {t5}t · Wk {t7}t",
+                "chip_badge": f"5h {t5}t·Wk {t7}t",
+                "five_hour_pct": None,
+                "weekly_pct": None,
+                "five_hour_reset": None,
+                "weekly_reset": None,
+                "five_hour_label": _fmt_local(t5, k5),
+                "weekly_label": _fmt_local(t7, k7),
+                "local_5h": loc["window_5h"],
+                "local_7d": loc["window_7d"],
+                "note": "ChatGPT Plus activity tracked by Minnie (Codex CLI does not expose % quota externally yet).",
+            }
+
+        # gemini_api
+        return {
+            "tier": "api_tracked",
+            "badge_short": f"Free API · 5h {t5}t · Wk {t7}t",
+            "chip_badge": f"5h {t5}t·Wk {t7}t",
+            "five_hour_pct": None,
+            "weekly_pct": None,
+            "five_hour_reset": None,
+            "weekly_reset": None,
+            "five_hour_label": _fmt_local(t5, k5),
+            "weekly_label": _fmt_local(t7, k7),
+            "local_5h": loc["window_5h"],
+            "local_7d": loc["window_7d"],
+            "note": "Google AI Studio free-tier chat (tracked locally; separate from Antigravity Pro quota).",
+        }
+
     def _profile_for_endpoint(
         self,
         ep: EndpointConfig,
@@ -128,6 +313,7 @@ class MinnieRouter:
     def roster(self) -> List[Dict[str, Any]]:
         """Return merged engine + customizable Studio Role roster for all configured endpoints."""
         overrides = self.profiles.list_profiles()
+        local_usage = self._local_usage_map()
         items: List[Dict[str, Any]] = []
         with self._state_lock:
             states_copy = {k: dict(v) for k, v in self._endpoint_states.items()}
@@ -137,9 +323,11 @@ class MinnieRouter:
         for name, ep in self.config.endpoints.items():
             entry = self._profile_for_endpoint(ep, overrides=overrides)
             st = states_copy.get(name, {})
+            quota = self._client_quota(self.clients[name])
             entry["state"] = st.get("state", "unknown")
             entry["active"] = active_copy.get(name)
-            entry["quota"] = self._client_quota(self.clients[name])
+            entry["quota"] = quota
+            entry["usage_summary"] = self._build_usage_summary(ep, quota, local_usage)
             items.append(entry)
         return items
 
@@ -302,11 +490,13 @@ class MinnieRouter:
     def health(self, target: Optional[str] = None) -> Dict[str, Any]:
         """Verify reachability and available models for one or all configured endpoints."""
         overrides = self.profiles.list_profiles()
+        local_usage = self._local_usage_map()
         if target:
             client = self._get_client(target)
             res = client.health_check()
             track = self._record_endpoint_outcome(res.endpoint, ok=res.ok, error=res.error)
             profile = self._profile_for_endpoint(client.config, overrides=overrides)
+            quota = self._client_quota(client)
             ep_info = {
                 **res.to_dict(),
                 **track,
@@ -317,7 +507,8 @@ class MinnieRouter:
                 "creature": profile["creature"],
                 "accent_color": profile["accent_color"],
                 "description": profile["description"],
-                "quota": self._client_quota(client),
+                "quota": quota,
+                "usage_summary": self._build_usage_summary(client.config, quota, local_usage),
             }
             status = "ok" if res.ok else "unavailable"
             return {
@@ -340,6 +531,7 @@ class MinnieRouter:
             res = client.health_check()
             track = self._record_endpoint_outcome(name, ok=res.ok, error=res.error)
             profile = self._profile_for_endpoint(client.config, overrides=overrides)
+            quota = self._client_quota(client)
             results[name] = {
                 **res.to_dict(),
                 **track,
@@ -350,7 +542,8 @@ class MinnieRouter:
                 "creature": profile["creature"],
                 "accent_color": profile["accent_color"],
                 "description": profile["description"],
-                "quota": self._client_quota(client),
+                "quota": quota,
+                "usage_summary": self._build_usage_summary(client.config, quota, local_usage),
             }
             if not res.ok:
                 all_ok = False

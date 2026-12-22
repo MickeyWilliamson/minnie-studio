@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import uuid
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
@@ -434,6 +435,73 @@ class SQLiteConversationStore:
             }
             for r in rows
         ]
+
+    @staticmethod
+    def _extract_tokens(usage_json: Optional[str]) -> int:
+        if not usage_json:
+            return 0
+        try:
+            obj = json.loads(usage_json)
+        except Exception:
+            return 0
+        if not isinstance(obj, dict):
+            return 0
+        for total_key in ("total_tokens", "totalTokenCount", "tokens"):
+            val = obj.get(total_key)
+            if isinstance(val, (int, float)) and val > 0:
+                return int(val)
+        summed = 0
+        for part_key in (
+            "prompt_eval_count",
+            "eval_count",
+            "prompt_tokens",
+            "completion_tokens",
+            "input_tokens",
+            "output_tokens",
+            "thinking_tokens",
+            "promptTokenCount",
+            "candidatesTokenCount",
+        ):
+            val = obj.get(part_key)
+            if isinstance(val, (int, float)) and val > 0:
+                summed += int(val)
+        return summed
+
+    def usage_stats_by_endpoint(self) -> Dict[str, Dict[str, Dict[str, int]]]:
+        """Aggregate assistant turn counts and tokens per endpoint over rolling 5h and 7d windows."""
+        now_utc = datetime.now(timezone.utc)
+        cutoff_5h = (now_utc - timedelta(hours=5)).replace(microsecond=0).isoformat()
+        cutoff_7d = (now_utc - timedelta(days=7)).replace(microsecond=0).isoformat()
+
+        stats: Dict[str, Dict[str, Dict[str, int]]] = {}
+        with self.db.transaction() as conn:
+            rows = conn.execute(
+                """
+                SELECT sender, timestamp, usage_json
+                FROM messages
+                WHERE role = 'assistant' AND timestamp >= ?
+                """,
+                (cutoff_7d,),
+            ).fetchall()
+
+        for row in rows:
+            sender = str(row["sender"] or "").strip().lower()
+            if not sender:
+                continue
+            bucket = stats.setdefault(
+                sender,
+                {
+                    "window_5h": {"turns": 0, "tokens": 0},
+                    "window_7d": {"turns": 0, "tokens": 0},
+                },
+            )
+            toks = self._extract_tokens(row["usage_json"])
+            bucket["window_7d"]["turns"] += 1
+            bucket["window_7d"]["tokens"] += toks
+            if str(row["timestamp"] or "") >= cutoff_5h:
+                bucket["window_5h"]["turns"] += 1
+                bucket["window_5h"]["tokens"] += toks
+        return stats
 
 
 class AgentProfileStore:
