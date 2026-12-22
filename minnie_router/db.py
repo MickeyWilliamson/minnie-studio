@@ -68,6 +68,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     used_model TEXT,
     error_json TEXT,
     write_obsidian_note TEXT,
+    mode TEXT NOT NULL DEFAULT 'think',
+    project TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     completed_at TEXT
@@ -75,6 +77,26 @@ CREATE TABLE IF NOT EXISTS tasks (
 
 CREATE INDEX IF NOT EXISTS idx_tasks_status_priority
     ON tasks(status, priority DESC, created_at ASC);
+
+CREATE TABLE IF NOT EXISTS flows (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    steps_json TEXT NOT NULL,
+    input_obsidian_note TEXT,
+    output_obsidian_note TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_profiles (
+    endpoint TEXT PRIMARY KEY,
+    role_name TEXT NOT NULL DEFAULT '',
+    creature TEXT NOT NULL DEFAULT '',
+    accent_color TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -97,6 +119,15 @@ class MinnieDatabase:
     def _init_schema(self) -> None:
         with self.transaction() as conn:
             conn.executescript(SCHEMA_SQL)
+            # Non-destructive column migrations for existing Pi databases.
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(tasks)").fetchall()
+            }
+            if "mode" not in cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN mode TEXT NOT NULL DEFAULT 'think'")
+            if "project" not in cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN project TEXT")
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
@@ -360,6 +391,27 @@ class SQLiteConversationStore:
             )
         return entry
 
+    def rename(self, conversation_id: str, title: str) -> Dict[str, Any]:
+        cid = self._validate_id(conversation_id)
+        clean_title = title.strip()[:120]
+        if not clean_title:
+            raise StoreError("Conversation title cannot be empty.")
+        now = utc_now_iso()
+        with self.db.transaction() as conn:
+            cur = conn.execute(
+                "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
+                (clean_title, now, cid),
+            )
+            if cur.rowcount == 0:
+                raise StoreError(f"Conversation {conversation_id!r} not found.")
+        return self.get(cid)
+
+    def delete(self, conversation_id: str) -> bool:
+        cid = self._validate_id(conversation_id)
+        with self.db.transaction() as conn:
+            cur = conn.execute("DELETE FROM conversations WHERE id = ?", (cid,))
+            return cur.rowcount > 0
+
     def list_conversations(self) -> List[Dict[str, Any]]:
         with self.db.transaction() as conn:
             rows = conn.execute(
@@ -382,3 +434,92 @@ class SQLiteConversationStore:
             }
             for r in rows
         ]
+
+
+class AgentProfileStore:
+    """SQLite-backed customizable Studio Role & Terrarium creature overrides per endpoint."""
+
+    def __init__(self, db: MinnieDatabase) -> None:
+        self.db = db
+
+    def _row_to_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
+        return {
+            "endpoint": row["endpoint"],
+            "role_name": row["role_name"],
+            "creature": row["creature"],
+            "accent_color": row["accent_color"],
+            "description": row["description"],
+            "updated_at": row["updated_at"],
+        }
+
+    def list_profiles(self) -> Dict[str, Dict[str, Any]]:
+        with self.db.transaction() as conn:
+            rows = conn.execute("SELECT * FROM agent_profiles").fetchall()
+        return {row["endpoint"]: self._row_to_dict(row) for row in rows}
+
+    def get(self, endpoint: str) -> Optional[Dict[str, Any]]:
+        key = endpoint.strip().lower()
+        with self.db.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM agent_profiles WHERE endpoint = ?",
+                (key,),
+            ).fetchone()
+        return self._row_to_dict(row) if row is not None else None
+
+    def upsert(
+        self,
+        endpoint: str,
+        *,
+        role_name: Optional[str] = None,
+        creature: Optional[str] = None,
+        accent_color: Optional[str] = None,
+        description: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        key = endpoint.strip().lower()
+        if not key or not SAFE_ID_RE.match(key):
+            raise StoreError(f"Invalid endpoint key {endpoint!r}.")
+        existing = self.get(key) or {}
+        now = utc_now_iso()
+        new_role = (
+            str(role_name).strip()[:60]
+            if role_name is not None
+            else str(existing.get("role_name", ""))
+        )
+        new_creature = (
+            str(creature).strip()[:40]
+            if creature is not None
+            else str(existing.get("creature", ""))
+        )
+        new_accent = (
+            str(accent_color).strip()[:32]
+            if accent_color is not None
+            else str(existing.get("accent_color", ""))
+        )
+        new_desc = (
+            str(description).strip()[:240]
+            if description is not None
+            else str(existing.get("description", ""))
+        )
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO agent_profiles (
+                    endpoint, role_name, creature, accent_color, description, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(endpoint) DO UPDATE SET
+                    role_name = excluded.role_name,
+                    creature = excluded.creature,
+                    accent_color = excluded.accent_color,
+                    description = excluded.description,
+                    updated_at = excluded.updated_at
+                """,
+                (key, new_role, new_creature, new_accent, new_desc, now),
+            )
+        return self.get(key) or {
+            "endpoint": key,
+            "role_name": new_role,
+            "creature": new_creature,
+            "accent_color": new_accent,
+            "description": new_desc,
+            "updated_at": now,
+        }

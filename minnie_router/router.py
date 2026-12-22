@@ -1,21 +1,58 @@
-"""Core message router connecting local model endpoints with saved chat history."""
+"""Core message router connecting local models and CLI/cloud agents with saved chat history."""
 
 from __future__ import annotations
 
 import threading
 from typing import Any, Dict, List, Optional
 
+from .agents import build_client
 from .clients import EndpointError, LocalModelClient
-from .config import AppConfig, ConfigError
-from .db import MinnieDatabase, SQLiteConversationStore
+from .config import AppConfig, ConfigError, EndpointConfig
+from .db import AgentProfileStore, MinnieDatabase, SQLiteConversationStore
+from .flows import FlowStore
 from .memory import MemoryStore
 from .obsidian import ObsidianVault
+from .projects import ProjectWorkspaceManager
 from .store import utc_now_iso
 from .tasks import TaskQueue
 
 
+DEFAULT_ROSTER_META: Dict[str, Dict[str, str]] = {
+    "pi": {
+        "role_name": "Always-On Keeper",
+        "creature": "moss-beetle",
+        "accent_color": "#22E57A",
+        "description": "24/7 local Raspberry Pi companion (free, offline-capable).",
+    },
+    "pc": {
+        "role_name": "Private Drafter",
+        "creature": "terracotta-owl",
+        "accent_color": "#1A8CFF",
+        "description": "Optional Windows PC GPU powerhouse via Tailscale.",
+    },
+    "gemini": {
+        "role_name": "Quick Muse",
+        "creature": "sun-firefly",
+        "accent_color": "#FFD91A",
+        "description": "Lightweight Gemini chat via free API key (zero Antigravity quota burn).",
+    },
+    "agy": {
+        "role_name": "Creative Architect",
+        "creature": "crystal-fern",
+        "accent_color": "#C83DFF",
+        "description": "Antigravity CLI on your Google AI Pro plan (Think & Build modes).",
+    },
+    "codex": {
+        "role_name": "Code Crafter",
+        "creature": "mycelium-weaver",
+        "accent_color": "#FF8A00",
+        "description": "OpenAI Codex CLI on your ChatGPT Plus plan (Think & Build modes).",
+    },
+}
+
+
 class MinnieRouter:
-    """Routes messages between local models (e.g., Pi Ollama and PC LM Studio) and persists chats."""
+    """Routes messages between local models, CLI agents, and cloud chat with durable SQLite storage."""
 
     def __init__(
         self,
@@ -29,8 +66,11 @@ class MinnieRouter:
         self.memory = MemoryStore(self.db)
         self.tasks = TaskQueue(self.db)
         self.obsidian = ObsidianVault(config.obsidian)
-        self.clients: Dict[str, LocalModelClient] = {
-            name: LocalModelClient(ep) for name, ep in config.endpoints.items()
+        self.projects = ProjectWorkspaceManager(config.projects)
+        self.flows = FlowStore(self.db)
+        self.profiles = AgentProfileStore(self.db)
+        self.clients: Dict[str, Any] = {
+            name: build_client(ep) for name, ep in config.endpoints.items()
         }
         self._endpoint_locks: Dict[str, threading.Lock] = {
             name: threading.Lock() for name in config.endpoints
@@ -47,10 +87,159 @@ class MinnieRouter:
             }
             for name in config.endpoints
         }
+        self._activity_lock = threading.Lock()
+        self._active_runs: Dict[str, Dict[str, Any]] = {}
+        self._recent_events: List[Dict[str, Any]] = []
 
-    def _get_client(self, target: str) -> LocalModelClient:
+    def _get_client(self, target: str) -> Any:
         ep = self.config.get_endpoint(target)
         return self.clients[ep.name]
+
+    def _client_quota(self, client: Any) -> Optional[Dict[str, Any]]:
+        fn = getattr(client, "quota_info", None)
+        if callable(fn):
+            try:
+                return fn()
+            except Exception:
+                return None
+        return None
+
+    def _profile_for_endpoint(
+        self,
+        ep: EndpointConfig,
+        overrides: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        defaults = DEFAULT_ROSTER_META.get(ep.name, {})
+        ov = (overrides if overrides is not None else self.profiles.list_profiles()).get(ep.name) or {}
+        return {
+            "endpoint": ep.name,
+            "label": ep.label,
+            "provider": ep.provider,
+            "optional": ep.optional,
+            "supports_build": ep.supports_build,
+            "think_model": ep.think_model or ep.model,
+            "build_model": ep.build_model or ep.model,
+            "role_name": ov.get("role_name") or ep.role_name or defaults.get("role_name") or ep.label,
+            "creature": ov.get("creature") or ep.creature or defaults.get("creature") or "moss-beetle",
+            "accent_color": ov.get("accent_color") or ep.accent_color or defaults.get("accent_color") or "#1A8CFF",
+            "description": ov.get("description") or ep.description or defaults.get("description") or "",
+        }
+
+    def roster(self) -> List[Dict[str, Any]]:
+        """Return merged engine + customizable Studio Role roster for all configured endpoints."""
+        overrides = self.profiles.list_profiles()
+        items: List[Dict[str, Any]] = []
+        with self._state_lock:
+            states_copy = {k: dict(v) for k, v in self._endpoint_states.items()}
+        with self._activity_lock:
+            active_copy = {k: dict(v) for k, v in self._active_runs.items()}
+
+        for name, ep in self.config.endpoints.items():
+            entry = self._profile_for_endpoint(ep, overrides=overrides)
+            st = states_copy.get(name, {})
+            entry["state"] = st.get("state", "unknown")
+            entry["active"] = active_copy.get(name)
+            entry["quota"] = self._client_quota(self.clients[name])
+            items.append(entry)
+        return items
+
+    def update_roster_profile(
+        self,
+        endpoint: str,
+        *,
+        role_name: Optional[str] = None,
+        creature: Optional[str] = None,
+        accent_color: Optional[str] = None,
+        description: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        ep = self.config.get_endpoint(endpoint)
+        self.profiles.upsert(
+            ep.name,
+            role_name=role_name,
+            creature=creature,
+            accent_color=accent_color,
+            description=description,
+        )
+        return self._profile_for_endpoint(ep)
+
+    def _begin_activity(
+        self,
+        endpoint: str,
+        *,
+        mode: str,
+        summary: str,
+        source: str = "user",
+        project: Optional[str] = None,
+    ) -> None:
+        now = utc_now_iso()
+        record = {
+            "endpoint": endpoint,
+            "mode": mode,
+            "status": "building" if mode == "build" else "thinking",
+            "source": source,
+            "project": project,
+            "summary": summary[:140],
+            "started_at": now,
+        }
+        with self._activity_lock:
+            self._active_runs[endpoint] = record
+            self._recent_events.append(
+                {
+                    "type": "start",
+                    "timestamp": now,
+                    "from": source,
+                    "to": endpoint,
+                    "mode": mode,
+                    "project": project,
+                }
+            )
+            if len(self._recent_events) > 30:
+                self._recent_events = self._recent_events[-30:]
+
+    def _end_activity(
+        self,
+        endpoint: str,
+        *,
+        ok: bool,
+        mode: str,
+        source: str = "user",
+        latency_ms: Optional[int] = None,
+        error_kind: Optional[str] = None,
+    ) -> None:
+        now = utc_now_iso()
+        with self._activity_lock:
+            self._active_runs.pop(endpoint, None)
+            self._recent_events.append(
+                {
+                    "type": "complete" if ok else "error",
+                    "timestamp": now,
+                    "from": source,
+                    "to": endpoint,
+                    "mode": mode,
+                    "ok": ok,
+                    "latency_ms": latency_ms,
+                    "error_kind": error_kind,
+                }
+            )
+            if len(self._recent_events) > 30:
+                self._recent_events = self._recent_events[-30:]
+
+    def activity_snapshot(self) -> Dict[str, Any]:
+        """Return live running agents, recent pulse events, and cached quota telemetry."""
+        with self._activity_lock:
+            active = {k: dict(v) for k, v in self._active_runs.items()}
+            events = list(self._recent_events[-20:])
+        quotas: Dict[str, Any] = {}
+        for name, client in self.clients.items():
+            # Read cached quota without blocking on subprocesses
+            if hasattr(client, "_quota_cache") and getattr(client, "_quota_cache") is not None:
+                quotas[name] = getattr(client, "_quota_cache")
+        return {
+            "active": active,
+            "recent_events": events,
+            "quotas": quotas,
+            "timestamp": utc_now_iso(),
+        }
 
     def _record_endpoint_outcome(
         self,
@@ -112,11 +301,24 @@ class MinnieRouter:
 
     def health(self, target: Optional[str] = None) -> Dict[str, Any]:
         """Verify reachability and available models for one or all configured endpoints."""
+        overrides = self.profiles.list_profiles()
         if target:
             client = self._get_client(target)
             res = client.health_check()
             track = self._record_endpoint_outcome(res.endpoint, ok=res.ok, error=res.error)
-            ep_info = {**res.to_dict(), **track}
+            profile = self._profile_for_endpoint(client.config, overrides=overrides)
+            ep_info = {
+                **res.to_dict(),
+                **track,
+                "supports_build": client.config.supports_build,
+                "think_model": profile["think_model"],
+                "build_model": profile["build_model"],
+                "role_name": profile["role_name"],
+                "creature": profile["creature"],
+                "accent_color": profile["accent_color"],
+                "description": profile["description"],
+                "quota": self._client_quota(client),
+            }
             status = "ok" if res.ok else "unavailable"
             return {
                 "status": status,
@@ -137,7 +339,19 @@ class MinnieRouter:
         for name, client in self.clients.items():
             res = client.health_check()
             track = self._record_endpoint_outcome(name, ok=res.ok, error=res.error)
-            results[name] = {**res.to_dict(), **track}
+            profile = self._profile_for_endpoint(client.config, overrides=overrides)
+            results[name] = {
+                **res.to_dict(),
+                **track,
+                "supports_build": client.config.supports_build,
+                "think_model": profile["think_model"],
+                "build_model": profile["build_model"],
+                "role_name": profile["role_name"],
+                "creature": profile["creature"],
+                "accent_color": profile["accent_color"],
+                "description": profile["description"],
+                "quota": self._client_quota(client),
+            }
             if not res.ok:
                 all_ok = False
                 if res.optional:
@@ -168,6 +382,7 @@ class MinnieRouter:
         target_name: str,
         system_prompt: Optional[str] = None,
         latest_user_text: str = "",
+        extra_context_block: Optional[str] = None,
     ) -> List[Dict[str, str]]:
         """Convert recent saved conversation history and approved memories into chat API messages."""
         ep = self.config.get_endpoint(target_name)
@@ -179,6 +394,13 @@ class MinnieRouter:
             mem_block = "Approved user memories (use when relevant):\n" + "\n".join(mem_lines)
             effective_system = (
                 f"{effective_system}\n\n{mem_block}" if effective_system else mem_block
+            )
+
+        if extra_context_block:
+            effective_system = (
+                f"{effective_system}\n\n{extra_context_block}"
+                if effective_system
+                else extra_context_block
             )
 
         messages: List[Dict[str, str]] = []
@@ -225,14 +447,46 @@ class MinnieRouter:
         timeout: Optional[float] = None,
         sender: str = "user",
         relay_from: Optional[str] = None,
+        mode: str = "think",
+        project: Optional[str] = None,
+        obsidian_note: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Send a message to a single endpoint and persist both prompt and reply/error."""
         text = message.strip()
         if not text:
             raise ValueError("Message cannot be empty.")
 
+        clean_mode = (mode or "think").strip().lower()
+        if clean_mode not in {"think", "build"}:
+            raise ValueError(f"Invalid mode {mode!r}. Expected 'think' or 'build'.")
+
         client = self._get_client(target)
         ep_name = client.config.name
+        clean_project = project.strip() if project and project.strip() else None
+        branch_info: Optional[Dict[str, Any]] = None
+        build_cwd = None
+
+        if clean_mode == "build":
+            if not client.config.supports_build:
+                raise ValueError(
+                    f"Endpoint '{ep_name}' ({client.config.label}) does not support Build mode."
+                )
+            if not clean_project:
+                raise ValueError("Build mode requires selecting a sandboxed project folder.")
+            branch_info = self.projects.prepare_build_branch(clean_project, slug=text[:28])
+            build_cwd = self.projects.resolve_project_path(clean_project)
+
+        extra_context_block: Optional[str] = None
+        attached_note_path: Optional[str] = None
+        if obsidian_note and obsidian_note.strip():
+            note_data = self.obsidian.read_note(obsidian_note.strip())
+            attached_note_path = note_data["path"]
+            note_snippet = str(note_data.get("content") or "")[:12000]
+            extra_context_block = (
+                f"Attached Obsidian note (read-only) `{attached_note_path}`:\n"
+                f"```markdown\n{note_snippet}\n```"
+            )
+
         conv = self.store.get_or_create(conversation_id=conversation_id)
         cid = conv["id"]
 
@@ -252,21 +506,46 @@ class MinnieRouter:
             target_name=ep_name,
             system_prompt=system_prompt,
             latest_user_text=text,
+            extra_context_block=extra_context_block,
         )
 
+        self._begin_activity(
+            ep_name,
+            mode=clean_mode,
+            summary=text,
+            source=sender,
+            project=clean_project,
+        )
         try:
             with self._endpoint_locks[ep_name]:
-                reply = client.chat(
-                    chat_messages,
-                    model_override=model,
-                    timeout=timeout,
-                )
+                if isinstance(client, LocalModelClient):
+                    reply = client.chat(
+                        chat_messages,
+                        model_override=model,
+                        timeout=timeout,
+                    )
+                else:
+                    reply = client.chat(
+                        chat_messages,
+                        model_override=model,
+                        timeout=timeout,
+                        mode=clean_mode,
+                        cwd=build_cwd,
+                        project_name=clean_project,
+                    )
         except EndpointError as exc:
             err_dict = exc.to_dict()
             err_dict["optional"] = client.config.optional
             err_dict["rerouted"] = False
             err_dict["hint"] = self._build_unavailable_hint(ep_name, client.config.optional)
             track = self._record_endpoint_outcome(ep_name, ok=False, error=err_dict)
+            self._end_activity(
+                ep_name,
+                ok=False,
+                mode=clean_mode,
+                source=sender,
+                error_kind=exc.kind,
+            )
             err_entry = self.store.append_message(
                 cid,
                 role="error",
@@ -281,6 +560,9 @@ class MinnieRouter:
                 "ok": False,
                 "conversation_id": cid,
                 "target": ep_name,
+                "mode": clean_mode,
+                "project": clean_project,
+                "attached_note": attached_note_path,
                 "optional": client.config.optional,
                 "rerouted": False,
                 "recovered": False,
@@ -291,6 +573,13 @@ class MinnieRouter:
             }
 
         track = self._record_endpoint_outcome(ep_name, ok=True)
+        self._end_activity(
+            ep_name,
+            ok=True,
+            mode=clean_mode,
+            source=sender,
+            latency_ms=reply.latency_ms,
+        )
         reply_entry = self.store.append_message(
             cid,
             role="assistant",
@@ -303,10 +592,22 @@ class MinnieRouter:
             usage=reply.raw_usage,
         )
 
+        git_summary = None
+        if clean_mode == "build" and clean_project:
+            try:
+                git_summary = self.projects.get_diff_summary(clean_project)
+            except Exception:
+                git_summary = None
+
         return {
             "ok": True,
             "conversation_id": cid,
             "target": ep_name,
+            "mode": clean_mode,
+            "project": clean_project,
+            "branch": branch_info["branch"] if branch_info else None,
+            "git_summary": git_summary,
+            "attached_note": attached_note_path,
             "optional": client.config.optional,
             "rerouted": False,
             "recovered": track["recovered"],
@@ -429,3 +730,22 @@ class MinnieRouter:
     def run_next_task(self, timeout: Optional[float] = None) -> Dict[str, Any]:
         """Run the highest-priority eligible queued task using router + optional Obsidian vault."""
         return self.tasks.run_next(self, vault=self.obsidian, timeout=timeout)
+
+    def run_flow(
+        self,
+        flow_id: str,
+        prompt: str,
+        *,
+        conversation_id: Optional[str] = None,
+        project: Optional[str] = None,
+        timeout: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Execute a saved visual Patchbay Flow sequentially across configured agents."""
+        return self.flows.run_flow(
+            flow_id,
+            prompt,
+            self,
+            conversation_id=conversation_id,
+            project=project,
+            timeout=timeout,
+        )

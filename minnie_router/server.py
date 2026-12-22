@@ -7,10 +7,11 @@ import mimetypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .config import ConfigError, ensure_loopback_host
 from .obsidian import ObsidianError
+from .projects import ProjectError
 from .router import MinnieRouter
 from .store import StoreError
 
@@ -31,7 +32,9 @@ def _http_status_for_error(error: Optional[Dict[str, Any]]) -> int:
     kind = error.get("kind")
     if kind == "timeout":
         return 504
-    if kind in {"unavailable", "http_error", "invalid_response", "no_model"}:
+    if kind in {"unsupported_mode"}:
+        return 400
+    if kind in {"unavailable", "http_error", "invalid_response", "no_model", "missing_api_key"}:
         return 502
     return 500
 
@@ -205,6 +208,38 @@ def create_server(
                 self._send_json(200, {"matches": matches})
                 return
 
+            if path == "/activity":
+                self._send_json(200, router.activity_snapshot())
+                return
+
+            if path == "/roster":
+                self._send_json(200, {"agents": router.roster()})
+                return
+
+            if path == "/projects":
+                self._send_json(
+                    200,
+                    {
+                        "status": router.projects.status(),
+                        "projects": router.projects.list_projects(),
+                    },
+                )
+                return
+
+            if path.startswith("/projects/") and path.endswith("/diff"):
+                proj_name = unquote(path[len("/projects/") : -len("/diff")])
+                try:
+                    summary = router.projects.get_diff_summary(proj_name)
+                except ProjectError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                    return
+                self._send_json(200, summary)
+                return
+
+            if path == "/flows":
+                self._send_json(200, {"flows": router.flows.list_flows()})
+                return
+
             if path == "/obsidian/read":
                 rel_path = query.get("path", [""])[0]
                 try:
@@ -221,8 +256,20 @@ def create_server(
                     "error": "Not found",
                     "routes": [
                         "GET /health",
+                        "GET /activity",
+                        "GET /roster",
+                        "POST /roster/<endpoint>",
+                        "GET /projects",
+                        "GET /projects/<name>/diff",
+                        "POST /projects/<name>/push",
+                        "GET /flows",
+                        "POST /flows",
+                        "DELETE /flows/<id>",
+                        "POST /flows/<id>/run",
                         "GET /conversations",
                         "GET /conversations/<id>",
+                        "PATCH /conversations/<id>",
+                        "DELETE /conversations/<id>",
                         "POST /send",
                         "POST /relay",
                         "GET /memories",
@@ -267,6 +314,9 @@ def create_server(
                 conv_id = body.get("conversation_id")
                 model = body.get("model")
                 timeout = body.get("timeout")
+                mode = str(body.get("mode") or "think")
+                project = body.get("project")
+                obsidian_note = body.get("obsidian_note")
                 try:
                     result = router.send(
                         target,
@@ -274,8 +324,11 @@ def create_server(
                         conversation_id=str(conv_id) if conv_id else None,
                         model=str(model) if model else None,
                         timeout=float(timeout) if timeout is not None else None,
+                        mode=mode,
+                        project=str(project) if project else None,
+                        obsidian_note=str(obsidian_note) if obsidian_note else None,
                     )
-                except (ConfigError, StoreError, ValueError) as exc:
+                except (ConfigError, StoreError, ProjectError, ObsidianError, ValueError) as exc:
                     self._send_json(400, {"error": str(exc)})
                     return
 
@@ -363,6 +416,8 @@ def create_server(
                         write_obsidian_note=str(body["write_obsidian_note"])
                         if body.get("write_obsidian_note")
                         else None,
+                        mode=str(body.get("mode") or "think"),
+                        project=str(body["project"]) if body.get("project") else None,
                     )
                 except (StoreError, ValueError) as exc:
                     self._send_json(400, {"error": str(exc)})
@@ -388,6 +443,76 @@ def create_server(
                 self._send_json(200, task)
                 return
 
+            if path.startswith("/roster/"):
+                ep_name = unquote(path[len("/roster/") :])
+                try:
+                    updated = router.update_roster_profile(
+                        ep_name,
+                        role_name=body.get("role_name") if "role_name" in body else None,
+                        creature=body.get("creature") if "creature" in body else None,
+                        accent_color=body.get("accent_color") if "accent_color" in body else None,
+                        description=body.get("description") if "description" in body else None,
+                    )
+                except (ConfigError, StoreError) as exc:
+                    self._send_json(400, {"error": str(exc)})
+                    return
+                self._send_json(200, updated)
+                return
+
+            if path.startswith("/projects/") and path.endswith("/push"):
+                proj_name = unquote(path[len("/projects/") : -len("/push")])
+                msg = body.get("message")
+                try:
+                    res = router.projects.commit_and_push(
+                        proj_name,
+                        commit_message=str(msg) if msg else None,
+                    )
+                except ProjectError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                    return
+                self._send_json(200, res)
+                return
+
+            if path == "/flows":
+                try:
+                    flow = router.flows.create(
+                        str(body.get("name") or ""),
+                        body.get("steps") if isinstance(body.get("steps"), list) else [],
+                        description=str(body.get("description") or ""),
+                        input_obsidian_note=str(body["input_obsidian_note"])
+                        if body.get("input_obsidian_note")
+                        else None,
+                        output_obsidian_note=str(body["output_obsidian_note"])
+                        if body.get("output_obsidian_note")
+                        else None,
+                    )
+                except StoreError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                    return
+                self._send_json(201, flow)
+                return
+
+            if path.startswith("/flows/") and path.endswith("/run"):
+                flow_id = unquote(path[len("/flows/") : -len("/run")])
+                prompt = str(body.get("prompt") or "")
+                conv_id = body.get("conversation_id")
+                project = body.get("project")
+                timeout = body.get("timeout")
+                try:
+                    res = router.run_flow(
+                        flow_id,
+                        prompt,
+                        conversation_id=str(conv_id) if conv_id else None,
+                        project=str(project) if project else None,
+                        timeout=float(timeout) if timeout is not None else None,
+                    )
+                except (ConfigError, StoreError, ProjectError, ObsidianError, ValueError) as exc:
+                    self._send_json(400, {"error": str(exc)})
+                    return
+                status = 200 if res["ok"] else _http_status_for_error(res.get("error"))
+                self._send_json(status, res)
+                return
+
             if path == "/obsidian/notes":
                 try:
                     res = router.obsidian.write_minnie_note(
@@ -403,16 +528,57 @@ def create_server(
 
             self._send_json(404, {"error": "Not found"})
 
+        def do_PATCH(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            path = parsed.path.rstrip("/") or "/"
+            body, err = self._read_json_body()
+            if err is not None or body is None:
+                self._send_json(400, {"error": err or "Invalid request body"})
+                return
+
+            if path.startswith("/conversations/"):
+                conv_id = unquote(path[len("/conversations/") :])
+                title = str(body.get("title") or "")
+                try:
+                    updated = router.store.rename(conv_id, title)
+                except StoreError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                    return
+                self._send_json(200, updated)
+                return
+
+            self._send_json(404, {"error": "Not found"})
+
         def do_DELETE(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
             path = parsed.path.rstrip("/") or "/"
             if path.startswith("/memories/"):
-                mem_id = path[len("/memories/") :]
+                mem_id = unquote(path[len("/memories/") :])
                 deleted = router.memory.delete(mem_id)
                 if not deleted:
                     self._send_json(404, {"error": f"Memory {mem_id!r} not found."})
                     return
                 self._send_json(200, {"deleted": True, "id": mem_id})
+                return
+            if path.startswith("/conversations/"):
+                conv_id = unquote(path[len("/conversations/") :])
+                try:
+                    deleted = router.store.delete(conv_id)
+                except StoreError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                    return
+                if not deleted:
+                    self._send_json(404, {"error": f"Conversation {conv_id!r} not found."})
+                    return
+                self._send_json(200, {"deleted": True, "id": conv_id})
+                return
+            if path.startswith("/flows/"):
+                flow_id = unquote(path[len("/flows/") :])
+                deleted = router.flows.delete(flow_id)
+                if not deleted:
+                    self._send_json(404, {"error": f"Flow {flow_id!r} not found."})
+                    return
+                self._send_json(200, {"deleted": True, "id": flow_id})
                 return
             self._send_json(404, {"error": "Not found"})
 

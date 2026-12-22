@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from .db import MinnieDatabase
 from .obsidian import ObsidianError, ObsidianVault
-from .store import StoreError, utc_now_iso
+from .store import SAFE_ID_RE, StoreError, utc_now_iso
 
 if TYPE_CHECKING:
     from .router import MinnieRouter
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 VALID_TASK_ROUTING = {"pi", "pc", "auto"}
 VALID_TASK_STATUSES = {"pending", "waiting_for_pc", "running", "done", "failed", "cancelled"}
+VALID_TASK_MODES = {"think", "build"}
 
 
 class TaskQueue:
@@ -41,6 +42,8 @@ class TaskQueue:
             "used_model": row["used_model"],
             "error": json.loads(row["error_json"]) if row["error_json"] else None,
             "write_obsidian_note": row["write_obsidian_note"],
+            "mode": row["mode"] if "mode" in row.keys() and row["mode"] else "think",
+            "project": row["project"] if "project" in row.keys() else None,
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
             "completed_at": row["completed_at"],
@@ -55,6 +58,8 @@ class TaskQueue:
         priority: int = 0,
         conversation_id: Optional[str] = None,
         write_obsidian_note: Optional[str] = None,
+        mode: str = "think",
+        project: Optional[str] = None,
     ) -> Dict[str, Any]:
         clean_title = title.strip()
         clean_prompt = prompt.strip()
@@ -64,10 +69,14 @@ class TaskQueue:
             raise StoreError("Task prompt cannot be empty.")
 
         rt = routing.strip().lower()
-        if rt not in VALID_TASK_ROUTING:
+        if not rt or (rt not in VALID_TASK_ROUTING and not SAFE_ID_RE.match(rt)):
             raise StoreError(
-                f"Invalid task routing {routing!r}. Valid: {', '.join(sorted(VALID_TASK_ROUTING))}"
+                f"Invalid task routing {routing!r}. Use 'auto' or a configured endpoint name."
             )
+        clean_mode = (mode or "think").strip().lower()
+        if clean_mode not in VALID_TASK_MODES:
+            raise StoreError(f"Invalid task mode {mode!r}. Expected 'think' or 'build'.")
+        clean_project = project.strip() if project and project.strip() else None
 
         tid = f"task-{uuid.uuid4().hex[:10]}"
         now = utc_now_iso()
@@ -78,8 +87,8 @@ class TaskQueue:
                 """
                 INSERT INTO tasks (
                     id, title, prompt, routing, status, priority,
-                    conversation_id, write_obsidian_note, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)
+                    conversation_id, write_obsidian_note, mode, project, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     tid,
@@ -89,6 +98,8 @@ class TaskQueue:
                     int(priority),
                     conversation_id,
                     note_name,
+                    clean_mode,
+                    clean_project,
                     now,
                     now,
                 ),
@@ -187,20 +198,23 @@ class TaskQueue:
         pc_online: Optional[bool],
     ) -> tuple[Optional[str], Optional[bool]]:
         """Resolve which endpoint should run this task, probing PC at most once per run_next."""
-        if routing == "pi":
-            return "pi", pc_online
-
-        if "pc" not in router.config.endpoints:
-            return ("pi" if routing == "auto" else None), False
-
-        if pc_online is None:
-            pc_online = bool(router.health(target="pc")["ready"])
+        if routing == "auto":
+            if "pc" not in router.config.endpoints:
+                return router.config.default_target, False
+            if pc_online is None:
+                pc_online = bool(router.health(target="pc")["ready"])
+            return ("pc" if pc_online else "pi"), pc_online
 
         if routing == "pc":
+            if "pc" not in router.config.endpoints:
+                return None, False
+            if pc_online is None:
+                pc_online = bool(router.health(target="pc")["ready"])
             return ("pc" if pc_online else None), pc_online
 
-        # routing == "auto"
-        return ("pc" if pc_online else "pi"), pc_online
+        if routing in router.config.endpoints:
+            return routing, pc_online
+        return routing, pc_online
 
     def run_next(
         self,
@@ -248,13 +262,33 @@ class TaskQueue:
                 # Found an eligible task to run now.
                 self._set_status(task["id"], "running")
                 conv_id = task["conversation_id"] or f"task-{task['id']}"
-                res = router.send(
-                    target,
-                    task["prompt"],
-                    conversation_id=conv_id,
-                    timeout=timeout,
-                    sender="task_queue",
-                )
+                try:
+                    res = router.send(
+                        target,
+                        task["prompt"],
+                        conversation_id=conv_id,
+                        timeout=timeout,
+                        sender="task_queue",
+                        mode=task.get("mode", "think"),
+                        project=task.get("project"),
+                    )
+                except Exception as exc:
+                    err = {"endpoint": target, "kind": "invalid_task", "message": str(exc)}
+                    updated = self._set_status(
+                        task["id"],
+                        "failed",
+                        conversation_id=conv_id,
+                        used_endpoint=target,
+                        error=err,
+                        completed=True,
+                    )
+                    return {
+                        "ran": True,
+                        "ok": False,
+                        "deferred": False,
+                        "task": updated,
+                        "obsidian_write": None,
+                    }
                 if not res["ok"]:
                     err = res["error"] or {}
                     # If a PC-only task failed because PC dropped mid-call, move back to waiting_for_pc.

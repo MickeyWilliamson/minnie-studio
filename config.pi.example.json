@@ -7,6 +7,10 @@
     "vault_path": "/opt/obsidian-vault",
     "minnie_subdir": "Minnie"
   },
+  "projects": {
+    "root_dir": "/home/harrytortus/minnie-projects",
+    "branch_prefix": "minnie"
+  },
   "server": {
     "host": "127.0.0.1",
     "port": 8787
@@ -20,18 +24,73 @@
       "optional": false,
       "timeout_seconds": 120,
       "health_timeout_seconds": 5,
+      "role_name": "Always-On Keeper",
+      "creature": "moss-beetle",
+      "accent_color": "#22E57A",
       "system_prompt": "You are Minnie running locally on a Raspberry Pi. Be concise and helpful."
     },
     "pc": {
-      "label": "Windows PC (LM Studio via reverse SSH tunnel)",
+      "label": "Windows PC (LM Studio via Tailscale HTTPS)",
       "provider": "openai_compat",
-      "base_url": "http://127.0.0.1:1234/v1",
+      "base_url": "https://mickeys-desktop.tail6fd92f.ts.net:8443/v1",
+      "allow_tailscale_https": true,
       "model": "auto",
       "optional": true,
       "preferred_model_hint": "qwen3",
       "timeout_seconds": 90,
       "health_timeout_seconds": 5,
+      "role_name": "Private Drafter",
+      "creature": "terracotta-owl",
+      "accent_color": "#1A8CFF",
       "system_prompt": "You are the Windows PC assistant working alongside Minnie on the Raspberry Pi. Be concise and helpful."
+    },
+    "gemini": {
+      "label": "Gemini Light Chat (API Free Tier)",
+      "provider": "gemini_api",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "api_key_env": "GEMINI_API_KEY",
+      "model": "gemini-2.5-flash",
+      "think_model": "gemini-2.5-flash",
+      "optional": true,
+      "supports_build": false,
+      "timeout_seconds": 45,
+      "health_timeout_seconds": 5,
+      "role_name": "Quick Muse",
+      "creature": "sun-firefly",
+      "accent_color": "#FFD91A",
+      "system_prompt": "You are Minnie's creative brainstorming muse. Keep answers vivid, clear, and concise."
+    },
+    "agy": {
+      "label": "Antigravity CLI (Google AI Pro)",
+      "provider": "agy_cli",
+      "cli_command": "agy",
+      "model": "Gemini Hydrogen",
+      "think_model": "Gemini Hydrogen",
+      "build_model": "Gemini Neon",
+      "optional": true,
+      "supports_build": true,
+      "timeout_seconds": 180,
+      "health_timeout_seconds": 6,
+      "role_name": "Creative Architect",
+      "creature": "crystal-fern",
+      "accent_color": "#C83DFF",
+      "system_prompt": "You are the Creative Architect in Minnie Studio."
+    },
+    "codex": {
+      "label": "OpenAI Codex CLI (ChatGPT Plus)",
+      "provider": "codex_cli",
+      "cli_command": "codex",
+      "model": "auto",
+      "think_model": "auto",
+      "build_model": "auto",
+      "optional": true,
+      "supports_build": true,
+      "timeout_seconds": 180,
+      "health_timeout_seconds": 6,
+      "role_name": "Code Crafter",
+      "creature": "mycelium-weaver",
+      "accent_color": "#FF8A00",
+      "system_prompt": "You are the Code Crafter in Minnie Studio."
     }
   }
 }
